@@ -36,23 +36,6 @@ export interface AttendanceRecord {
   loggedByEmail?: string;
 }
 
-export interface AdminUser {
-  uid: string;
-  email: string;
-  displayName: string;
-  approvedByUid: string;
-  createdAt: string;
-}
-
-export interface AdminRequest {
-  uid: string;
-  email: string;
-  displayName: string;
-  status: 'pending' | 'approved' | 'rejected';
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface AppSettings {
   groupName: string;
   soundEnabled: boolean;

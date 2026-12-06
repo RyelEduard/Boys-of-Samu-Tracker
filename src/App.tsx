@@ -65,22 +65,12 @@ export default function App() {
     await store.signOutAdmin();
   };
 
-  if (
-    !store.authReady ||
-    !store.user ||
-    !store.user.emailVerified ||
-    !store.isAdminAuthorized
-  ) {
+  if (!store.authReady || !store.user) {
     return (
       <AdminAuthScreen
         user={store.user}
         authReady={store.authReady}
-        isAdminAuthorized={store.isAdminAuthorized}
-        myAdminRequest={store.myAdminRequest}
         onGoogleSignIn={handleGoogleSignIn}
-        onSignOut={handleAdminSignOut}
-        onRequestAdminAccess={store.requestAdminAccess}
-        onUserRefreshed={(updated) => store.setUser(updated)}
       />
     );
   }
@@ -298,9 +288,6 @@ export default function App() {
           {activeTab === 'setup' && (
             <SetupView
               currentUser={store.user}
-              isBootstrappedAdmin={store.isBootstrappedAdmin}
-              admins={store.admins}
-              adminRequests={store.adminRequests}
               hasLegacyLocalData={store.hasLegacyLocalData}
               settings={store.settings}
               sessions={store.sessions}
@@ -311,10 +298,6 @@ export default function App() {
               onGoogleSignIn={handleGoogleSignIn}
               onGoogleSignOut={handleDisconnectSheets}
               onSignOutAdmin={handleAdminSignOut}
-              onApproveAdminRequest={store.approveAdminRequest}
-              onRejectAdminRequest={store.rejectAdminRequest}
-              onAddAdminManually={store.addAdminManually}
-              onRemoveAdmin={store.removeAdmin}
               onMigrateLocalData={store.migrateLocalDataToCloud}
               onOpenGoogleSheets={openGoogleSheets}
               onUpdateSettings={store.updateSettings}

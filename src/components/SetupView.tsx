@@ -1,9 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  Check,
   CloudUpload,
-  Copy,
   Download,
   FileSpreadsheet,
   LogOut,
@@ -13,19 +11,10 @@ import {
   Sun,
   Trash2,
   Upload,
-  UserCheck,
-  UserPlus,
-  UserX,
   Vibrate,
   Volume2,
 } from 'lucide-react';
-import type {
-  AdminRequest,
-  AdminUser,
-  AppSettings,
-  AttendanceRecord,
-  Session,
-} from '../types/attendance';
+import type { AppSettings, AttendanceRecord, Session } from '../types/attendance';
 import { formatEventLabel } from '../store/useAttendanceStore';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { SheetsModalMode } from './GoogleSheetsModal';
@@ -33,9 +22,6 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface SetupViewProps {
   currentUser: User;
-  isBootstrappedAdmin: boolean;
-  admins: AdminUser[];
-  adminRequests: AdminRequest[];
   hasLegacyLocalData: boolean;
   settings: AppSettings;
   sessions: Session[];
@@ -46,10 +32,6 @@ interface SetupViewProps {
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   onSignOutAdmin: () => Promise<void>;
-  onApproveAdminRequest: (req: AdminRequest) => Promise<void>;
-  onRejectAdminRequest: (req: AdminRequest) => Promise<void>;
-  onAddAdminManually: (uid: string, email: string, displayName: string) => Promise<void>;
-  onRemoveAdmin: (uid: string) => Promise<void>;
   onMigrateLocalData: () => Promise<boolean>;
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
@@ -62,9 +44,6 @@ interface SetupViewProps {
 
 export const SetupView: React.FC<SetupViewProps> = ({
   currentUser,
-  isBootstrappedAdmin,
-  admins,
-  adminRequests,
   hasLegacyLocalData,
   settings,
   sessions,
@@ -75,10 +54,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onGoogleSignIn,
   onGoogleSignOut,
   onSignOutAdmin,
-  onApproveAdminRequest,
-  onRejectAdminRequest,
-  onAddAdminManually,
-  onRemoveAdmin,
   onMigrateLocalData,
   onOpenGoogleSheets,
   onUpdateSettings,
@@ -91,19 +66,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [importMessage, setImportMessage] = useState<string>('');
   const [signingIn, setSigningIn] = useState(false);
-
-  const [copiedUid, setCopiedUid] = useState(false);
-  const [showAddAdminForm, setShowAddAdminForm] = useState(false);
-  const [manualUid, setManualUid] = useState('');
-  const [manualEmail, setManualEmail] = useState('');
-  const [manualName, setManualName] = useState('');
-  const [adminStatusMsg, setAdminStatusMsg] = useState('');
-  const [adminErrorMsg, setAdminErrorMsg] = useState('');
-  const [busyAction, setBusyAction] = useState(false);
   const [migratingLocal, setMigratingLocal] = useState(false);
   const [migrationMessage, setMigrationMessage] = useState('');
-
-  const pendingRequests = adminRequests.filter((r) => r.status === 'pending');
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -127,37 +91,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
     }
   };
 
-  const handleCopyUid = async () => {
-    try {
-      await navigator.clipboard.writeText(currentUser.uid);
-      setCopiedUid(true);
-      setTimeout(() => setCopiedUid(false), 1800);
-    } catch {
-      // Clipboard fallback ignored
-    }
-  };
-
-  const handleAddAdminSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusyAction(true);
-    setAdminErrorMsg('');
-    setAdminStatusMsg('');
-    try {
-      await onAddAdminManually(manualUid, manualEmail, manualName);
-      setManualUid('');
-      setManualEmail('');
-      setManualName('');
-      setShowAddAdminForm(false);
-      setAdminStatusMsg('Admin added to Cloud Firestore.');
-    } catch (err) {
-      setAdminErrorMsg(
-        err instanceof Error ? err.message : 'Unable to add admin.'
-      );
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
   const handleMigrateClick = async () => {
     setMigratingLocal(true);
     setMigrationMessage('');
@@ -175,216 +108,31 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Left Column: Cloud Admin Team, Google Sheets, Android App & Preferences */}
+      {/* Left Column: Cloud Admin Account, Google Sheets, Android App & Preferences */}
       <div className="lg:col-span-6 space-y-5">
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Admin Team &amp; Cloud Sync
-                </h2>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 truncate">
-                  Signed in as {currentUser.email}
-                  {isBootstrappedAdmin ? ' · Owner Admin' : ''}
-                </p>
-              </div>
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
             </div>
-
-            <button
-              type="button"
-              onClick={onSignOutAdmin}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Your Admin UID
-              </p>
-              <p className="text-xs font-mono text-slate-800 dark:text-slate-200 truncate">
-                {currentUser.uid}
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Admin Account &amp; Cloud Sync
+              </h2>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 truncate">
+                Signed in as {currentUser.email} · Real-time Firestore active
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleCopyUid}
-              aria-label="Copy admin UID"
-              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
-            >
-              {copiedUid ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
-                </>
-              )}
-            </button>
           </div>
 
-          {adminErrorMsg && (
-            <p className="text-xs font-medium text-rose-700 dark:text-rose-400">
-              {adminErrorMsg}
-            </p>
-          )}
-          {adminStatusMsg && (
-            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              {adminStatusMsg}
-            </p>
-          )}
-
-          {pendingRequests.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                Pending Admin Requests ({pendingRequests.length})
-              </p>
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
-                {pendingRequests.map((req) => (
-                  <li
-                    key={req.uid}
-                    className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                        {req.displayName}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {req.email}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onApproveAdminRequest(req)}
-                        className="min-h-[36px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>Approve</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRejectAdminRequest(req)}
-                        className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        <span>Decline</span>
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                Approved Co-Admins ({admins.length})
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowAddAdminForm((v) => !v)}
-                className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Add by UID</span>
-              </button>
-            </div>
-
-            {showAddAdminForm && (
-              <form
-                onSubmit={handleAddAdminSubmit}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5"
-              >
-                <input
-                  type="text"
-                  required
-                  value={manualUid}
-                  onChange={(e) => setManualUid(e.target.value)}
-                  placeholder="Firebase User UID"
-                  className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="email"
-                    required
-                    value={manualEmail}
-                    onChange={(e) => setManualEmail(e.target.value)}
-                    placeholder="Admin Email"
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                  <input
-                    type="text"
-                    value={manualName}
-                    onChange={(e) => setManualName(e.target.value)}
-                    placeholder="Name (optional)"
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddAdminForm(false)}
-                    className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busyAction}
-                    className="min-h-[36px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Save Admin
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {admins.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Other admins who create an account and verify their email can request access, and you can approve them here for real-time multi-device sync.
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
-                {admins.map((admin) => (
-                  <li
-                    key={admin.uid}
-                    className="px-3 py-2.5 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                        {admin.displayName}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {admin.email}
-                      </p>
-                    </div>
-                    {admin.uid !== currentUser.uid && (
-                      <button
-                        type="button"
-                        onClick={() => onRemoveAdmin(admin.uid)}
-                        aria-label={`Remove admin ${admin.email}`}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={onSignOutAdmin}
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Sign Out</span>
+          </button>
         </section>
 
         {hasLegacyLocalData && (

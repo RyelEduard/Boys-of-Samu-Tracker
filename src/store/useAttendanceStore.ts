@@ -18,8 +18,6 @@ import {
   getDocs,
 } from 'firebase/firestore';
 import type {
-  AdminRequest,
-  AdminUser,
   AppSettings,
   AttendanceRecord,
   CheckInMethod,
@@ -32,7 +30,6 @@ import { clearCachedAccessToken } from '../utils/googleAuth';
 
 const LEGACY_STORAGE_KEY = 'passcheck_attendance_v1';
 const DEVICE_PREFS_KEY = 'passcheck_device_prefs_v1';
-const BOOTSTRAPPED_ADMIN_EMAIL = 'moreno.eduard13@gmail.com';
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 interface DevicePrefs {
@@ -176,11 +173,6 @@ export function useAttendanceStore() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
-  const [hasAdminDoc, setHasAdminDoc] = useState(false);
-  const [myAdminRequest, setMyAdminRequest] = useState<AdminRequest | null>(null);
-  const [admins, setAdmins] = useState<AdminUser[]>([]);
-  const [adminRequests, setAdminRequests] = useState<AdminRequest[]>([]);
-
   const [members, setMembers] = useState<Member[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
@@ -218,10 +210,6 @@ export function useAttendanceStore() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
-        setHasAdminDoc(false);
-        setMyAdminRequest(null);
-        setAdmins([]);
-        setAdminRequests([]);
         setMembers([]);
         setSessions([]);
         setRecords([]);
@@ -230,71 +218,9 @@ export function useAttendanceStore() {
     return unsub;
   }, []);
 
-  const isBootstrappedAdmin = Boolean(
-    user &&
-      user.emailVerified &&
-      user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
-  );
-
-  const isAdminAuthorized = Boolean(
-    user && user.emailVerified && (isBootstrappedAdmin || hasAdminDoc)
-  );
-
-  // Listen to user's own admin & adminRequest docs when signed in + verified
+  // Attach real-time Firestore listeners once authenticated
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
-      setHasAdminDoc(false);
-      setMyAdminRequest(null);
-      return;
-    }
-
-    const adminRef = doc(db, 'admins', user.uid);
-    const reqRef = doc(db, 'adminRequests', user.uid);
-
-    const unsubAdmin = onSnapshot(
-      adminRef,
-      (snap) => {
-        setHasAdminDoc(snap.exists());
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.GET, `admins/${user.uid}`);
-      }
-    );
-
-    const unsubReq = onSnapshot(
-      reqRef,
-      (snap) => {
-        if (!snap.exists()) {
-          setMyAdminRequest(null);
-          return;
-        }
-        const d = snap.data();
-        setMyAdminRequest({
-          uid: String(d.uid ?? user.uid),
-          email: String(d.email ?? user.email ?? ''),
-          displayName: String(d.displayName ?? user.displayName ?? 'Admin'),
-          status:
-            d.status === 'approved' || d.status === 'rejected'
-              ? d.status
-              : 'pending',
-          createdAt: timestampToIso(d.createdAt),
-          updatedAt: timestampToIso(d.updatedAt),
-        });
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.GET, `adminRequests/${user.uid}`);
-      }
-    );
-
-    return () => {
-      unsubAdmin();
-      unsubReq();
-    };
-  }, [authReady, user]);
-
-  // Attach real-time Firestore listeners only once authenticated & authorized as Admin
-  useEffect(() => {
-    if (!authReady || !isAdminAuthorized) {
+    if (!authReady || !user) {
       return;
     }
 
@@ -314,8 +240,6 @@ export function useAttendanceStore() {
       limit(500)
     );
     const settingsRef = doc(db, 'settings', 'group');
-    const adminsQuery = query(collection(db, 'admins'), limit(100));
-    const requestsQuery = query(collection(db, 'adminRequests'), limit(100));
 
     const unsubMembers = onSnapshot(
       membersQuery,
@@ -414,59 +338,13 @@ export function useAttendanceStore() {
       }
     );
 
-    const unsubAdmins = onSnapshot(
-      adminsQuery,
-      (snap) => {
-        const list: AdminUser[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: String(data.uid ?? d.id),
-            email: String(data.email ?? ''),
-            displayName: String(data.displayName ?? 'Admin'),
-            approvedByUid: String(data.approvedByUid ?? ''),
-            createdAt: timestampToIso(data.createdAt),
-          };
-        });
-        setAdmins(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'admins');
-      }
-    );
-
-    const unsubRequests = onSnapshot(
-      requestsQuery,
-      (snap) => {
-        const list: AdminRequest[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: String(data.uid ?? d.id),
-            email: String(data.email ?? ''),
-            displayName: String(data.displayName ?? 'Admin'),
-            status:
-              data.status === 'approved' || data.status === 'rejected'
-                ? data.status
-                : 'pending',
-            createdAt: timestampToIso(data.createdAt),
-            updatedAt: timestampToIso(data.updatedAt),
-          };
-        });
-        setAdminRequests(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'adminRequests');
-      }
-    );
-
     return () => {
       unsubMembers();
       unsubSessions();
       unsubAttendance();
       unsubSettings();
-      unsubAdmins();
-      unsubRequests();
     };
-  }, [authReady, isAdminAuthorized]);
+  }, [authReady, user]);
 
   // Fallback virtual session when Firestore sessions collection is empty
   const fallbackSession = useMemo<Session>(() => {
@@ -918,7 +796,7 @@ export function useAttendanceStore() {
         }
 
         const trimmed = raw.trim().slice(0, 120);
-        if (trimmed.length >= 1 && user && isAdminAuthorized) {
+        if (trimmed.length >= 1 && user) {
           groupSaveTimerRef.current = window.setTimeout(async () => {
             try {
               await setDoc(doc(db, 'settings', 'group'), {
@@ -934,7 +812,7 @@ export function useAttendanceStore() {
         }
       }
     },
-    [isAdminAuthorized, user]
+    [user]
   );
 
   const loadSampleGroup = useCallback(async () => {
@@ -972,101 +850,6 @@ export function useAttendanceStore() {
       handleFirestoreError(err, OperationType.CREATE, 'members');
     }
   }, [members, user]);
-
-  // Admin Team Management
-  const requestAdminAccess = useCallback(async () => {
-    if (!user || !user.emailVerified) return;
-    const reqRef = doc(db, 'adminRequests', user.uid);
-    try {
-      await setDoc(reqRef, {
-        uid: user.uid,
-        email: (user.email || 'admin@passcheck.local').slice(0, 160),
-        displayName: (user.displayName || user.email?.split('@')[0] || 'Admin').slice(
-          0,
-          120
-        ),
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `adminRequests/${user.uid}`);
-    }
-  }, [user]);
-
-  const approveAdminRequest = useCallback(
-    async (req: AdminRequest) => {
-      if (!user) return;
-      try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'admins', req.uid), {
-          uid: req.uid,
-          email: req.email.slice(0, 160),
-          displayName: (req.displayName || req.email).slice(0, 120),
-          approvedByUid: user.uid,
-          createdAt: serverTimestamp(),
-        });
-        batch.update(doc(db, 'adminRequests', req.uid), {
-          status: 'approved',
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `admins/${req.uid}`);
-      }
-    },
-    [user]
-  );
-
-  const rejectAdminRequest = useCallback(async (req: AdminRequest) => {
-    try {
-      await updateDoc(doc(db, 'adminRequests', req.uid), {
-        status: 'rejected',
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `adminRequests/${req.uid}`);
-    }
-  }, []);
-
-  const addAdminManually = useCallback(
-    async (uid: string, email: string, displayName: string) => {
-      if (!user) return;
-      const cleanUid = uid.trim();
-      const cleanEmail = email.trim().slice(0, 160);
-      const cleanName = (displayName.trim() || cleanEmail || 'Admin').slice(0, 120);
-      if (!VALID_ID_RE.test(cleanUid)) {
-        throw new Error('Invalid Admin UID format.');
-      }
-      if (cleanEmail.length < 3) {
-        throw new Error('Please enter a valid admin email address.');
-      }
-      try {
-        await setDoc(doc(db, 'admins', cleanUid), {
-          uid: cleanUid,
-          email: cleanEmail,
-          displayName: cleanName,
-          approvedByUid: user.uid,
-          createdAt: serverTimestamp(),
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `admins/${cleanUid}`);
-      }
-    },
-    [user]
-  );
-
-  const removeAdmin = useCallback(
-    async (adminUid: string) => {
-      if (!user || user.uid === adminUid) return;
-      try {
-        await deleteDoc(doc(db, 'admins', adminUid));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `admins/${adminUid}`);
-      }
-    },
-    [user]
-  );
 
   const signOutAdmin = useCallback(async () => {
     clearCachedAccessToken();
@@ -1319,11 +1102,6 @@ export function useAttendanceStore() {
     user,
     setUser,
     authReady,
-    isAdminAuthorized,
-    isBootstrappedAdmin,
-    myAdminRequest,
-    admins,
-    adminRequests,
     members,
     sessions: displaySessions,
     records,
@@ -1344,11 +1122,6 @@ export function useAttendanceStore() {
     clearSessionLogs,
     updateSettings,
     loadSampleGroup,
-    requestAdminAccess,
-    approveAdminRequest,
-    rejectAdminRequest,
-    addAdminManually,
-    removeAdmin,
     signOutAdmin,
     migrateLocalDataToCloud,
     exportBackupJson,
