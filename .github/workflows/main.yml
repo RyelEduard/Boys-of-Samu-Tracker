@@ -37,6 +37,20 @@ jobs:
           npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           npx cap init "Boys of Samu Tracker" "com.boysofsamu.tracker" --web-dir=dist
           npx cap add android
+          node -e '
+            const fs = require(`fs`);
+            const manifestPath = `android/app/src/main/AndroidManifest.xml`;
+            let xml = fs.readFileSync(manifestPath, `utf8`);
+            const additions = [
+              `<uses-permission android:name="android.permission.CAMERA" />`,
+              `<uses-feature android:name="android.hardware.camera" android:required="false" />`,
+              `<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />`
+            ].filter((entry) => !xml.includes(entry)).join(`\n    `);
+            if (additions) {
+              xml = xml.replace(`</manifest>`, `    ` + additions + `\n</manifest>`);
+              fs.writeFileSync(manifestPath, xml);
+            }
+          '
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug

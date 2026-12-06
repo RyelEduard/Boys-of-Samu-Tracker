@@ -80,7 +80,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [cameraError, setCameraError] = useState<string>('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
+  const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
   const [feedback, setFeedback] = useState<ScanFeedback | null>(null);
 
   const [showNewSession, setShowNewSession] = useState(false);
@@ -178,9 +180,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
     const startCamera = async () => {
       setCameraError('');
+      setPermissionDenied(false);
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setCameraError(
-          'Camera access requires HTTPS or a supported Android mobile browser. You can still scan from an image file below.'
+          'Camera access requires HTTPS or a supported Android device. You can still scan from an image file below.'
         );
         return;
       }
@@ -217,10 +220,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         }
       } catch (err) {
         if (cancelled) return;
+        const errName = err instanceof Error ? err.name : '';
         const message = err instanceof Error ? err.message : '';
-        if (message.toLowerCase().includes('permission') || message.toLowerCase().includes('denied')) {
+        const isDenied =
+          errName === 'NotAllowedError' ||
+          errName === 'PermissionDeniedError' ||
+          message.toLowerCase().includes('permission') ||
+          message.toLowerCase().includes('denied');
+        if (isDenied) {
+          setPermissionDenied(true);
           setCameraError(
-            'Camera permission was denied. Allow camera access in Android Chrome site settings, or scan an uploaded QR image below.'
+            'Camera permission is required to scan QR codes. Tap "Allow Camera Access" below, or enable Camera in your Android App / Chrome permissions.'
           );
         } else {
           setCameraError(
@@ -236,7 +246,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       cancelled = true;
       stopStream();
     };
-  }, [cameraActive, facingMode]);
+  }, [cameraActive, facingMode, cameraRetryNonce]);
 
   // Continuous QR frame scanning loop (BarcodeDetector on Android Chrome + jsQR fallback)
   useEffect(() => {
@@ -556,7 +566,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <CameraOff className="w-6 h-6" />
                 </div>
                 <p className="text-sm font-semibold text-white">
-                  {cameraError ? 'Camera Unavailable' : 'Scanner Paused'}
+                  {permissionDenied
+                    ? 'Camera Permission Required'
+                    : cameraError
+                      ? 'Camera Unavailable'
+                      : 'Scanner Paused'}
                 </p>
                 <p className="mt-1.5 text-xs text-slate-400 max-w-xs leading-relaxed">
                   {cameraError || 'Tap Resume Camera below to scan member QR passes.'}
@@ -565,13 +579,15 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setCameraActive(false);
-                      setTimeout(() => setCameraActive(true), 80);
+                      setCameraActive(true);
+                      setCameraRetryNonce((n) => n + 1);
                     }}
                     className="mt-4 min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                   >
                     <RefreshCw className="w-4 h-4" />
-                    <span>Retry Camera</span>
+                    <span>
+                      {permissionDenied ? 'Allow Camera Access' : 'Retry Camera'}
+                    </span>
                   </button>
                 )}
               </div>
