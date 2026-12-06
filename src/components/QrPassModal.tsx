@@ -14,7 +14,7 @@ interface QrPassModalProps {
   member: Member | null;
   groupName: string;
   onClose: () => void;
-  onUpdate: (id: string, patch: { name: string; role: string; code: string }) => void;
+  onUpdate: (id: string, patch: { name: string; role: string }) => void;
   onDelete: (id: string) => void;
 }
 
@@ -31,14 +31,12 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [roleInput, setRoleInput] = useState('');
-  const [codeInput, setCodeInput] = useState('');
   const [shareFeedback, setShareFeedback] = useState('');
 
   useEffect(() => {
     if (!member) return;
     setNameInput(member.name);
     setRoleInput(member.role);
-    setCodeInput(member.code);
     setIsEditing(false);
     setConfirmDelete(false);
     setShareFeedback('');
@@ -61,7 +59,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
 
   if (!member) return null;
 
-  const baseName = `${sanitizeFilename(member.code)}-${sanitizeFilename(member.name)}`;
+  const baseName = sanitizeFilename(member.name);
 
   const handleDownloadPass = () => {
     if (!passCardUrl) return;
@@ -80,7 +78,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           title: `${member.name} — Attendance Pass`,
-          text: `QR Attendance Pass for ${member.name} (${member.code})`,
+          text: `QR Attendance Pass for ${member.name}`,
           files: [file],
         });
         return;
@@ -88,7 +86,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
       if (navigator.share) {
         await navigator.share({
           title: `${member.name} — Attendance Pass`,
-          text: `Member ID: ${member.code}`,
+          text: `${member.name} (${member.role})`,
         });
         return;
       }
@@ -105,7 +103,6 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
     onUpdate(member.id, {
       name: nameInput,
       role: roleInput,
-      code: codeInput,
     });
     setIsEditing(false);
   };
@@ -132,8 +129,8 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
             >
               {member.name}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-              {member.role} · {member.code}
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {member.role}
             </p>
           </div>
           <button
@@ -161,31 +158,17 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Role / Subgroup
-                  </label>
-                  <input
-                    type="text"
-                    value={roleInput}
-                    onChange={(e) => setRoleInput(e.target.value)}
-                    placeholder="Member"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Pass ID
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={codeInput}
-                    onChange={(e) => setCodeInput(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Role / Subgroup
+                </label>
+                <input
+                  type="text"
+                  value={roleInput}
+                  onChange={(e) => setRoleInput(e.target.value)}
+                  placeholder="Member"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
               </div>
               <div className="flex items-center gap-3 pt-2">
                 <button

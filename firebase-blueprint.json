@@ -46,6 +46,28 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp when the member was last edited."
+        },
+        "tambikeExempt": {
+          "type": "boolean",
+          "description": "Whether the member is bypassed/exempted from 2-consecutive missed tambikes alerts."
+        },
+        "tambikeExemptReason": {
+          "type": "string",
+          "description": "Optional reason for bypassing the missed tambikes flag.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "tambikeExemptedByUid": {
+          "type": "string",
+          "description": "UID of the admin who toggled the tambike exemption.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tambikeExemptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the tambike exemption was updated."
         }
       },
       "required": ["id", "code", "name", "role", "createdByUid", "createdAt", "updatedAt"]
@@ -111,7 +133,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Deterministic ID formatted as <sessionId>_<memberId>.",
+          "description": "ID formatted as <sessionId>_<memberId> or <sessionId>_<memberId>_<suffix> when duplicate scans are enabled.",
           "minLength": 3,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -196,6 +218,30 @@
           "description": "Display name of the riding/attendance group.",
           "minLength": 1,
           "maxLength": 120
+        },
+        "linkedSheetId": {
+          "type": "string",
+          "description": "Linked Google Spreadsheet ID shared across admin devices.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "linkedSheetTitle": {
+          "type": "string",
+          "description": "Display title of the linked Google Sheet.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "linkedSheetUrl": {
+          "type": "string",
+          "description": "Direct Google Sheet URL shared across admin devices.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "appsScriptUrl": {
+          "type": "string",
+          "description": "Google Apps Script Web App URL for direct no-OAuth sheet sync.",
+          "minLength": 0,
+          "maxLength": 500
         },
         "updatedByUid": {
           "type": "string",

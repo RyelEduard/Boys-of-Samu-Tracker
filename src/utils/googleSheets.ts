@@ -274,7 +274,6 @@ export function buildSessionSheetRows(
 
   return [
     [
-      'Member ID',
       'Name',
       'Role',
       'Status',
@@ -287,7 +286,6 @@ export function buildSessionSheetRows(
     ...members.map((m) => {
       const rec = recordByMember.get(m.id);
       return [
-        m.code,
         m.name,
         m.role,
         rec ? 'Present' : 'Absent',
@@ -306,9 +304,8 @@ export function buildRosterSheetRows(
   groupName: string
 ): string[][] {
   return [
-    ['Pass ID', 'Name', 'Role', 'Group', 'Created At'],
+    ['Name', 'Role', 'Group', 'Created At'],
     ...members.map((m) => [
-      m.code,
       m.name,
       m.role,
       groupName,
@@ -316,3 +313,277 @@ export function buildRosterSheetRows(
     ]),
   ];
 }
+
+export const APPS_SCRIPT_TEMPLATE = `function getTargetSpreadsheet(spreadsheetId) {
+  if (spreadsheetId && String(spreadsheetId).trim()) {
+    return SpreadsheetApp.openById(String(spreadsheetId).trim());
+  }
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function jsonOut(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function buildMetadata(ss) {
+  var sheets = ss.getSheets().map(function(s, idx) {
+    return { sheetId: s.getSheetId(), title: s.getName(), index: idx };
+  });
+  return {
+    ok: true,
+    spreadsheetId: ss.getId(),
+    title: ss.getName(),
+    spreadsheetUrl: ss.getUrl(),
+    sheets: sheets
+  };
+}
+
+function doGet(e) {
+  try {
+    var params = (e && e.parameter) || {};
+    var ss = getTargetSpreadsheet(params.spreadsheetId);
+    if (params.action === 'read') {
+      var tab = params.tab ? ss.getSheetByName(params.tab) : ss.getSheets()[0];
+      var rows = tab ? tab.getDataRange().getDisplayValues() : [];
+      return jsonOut({ ok: true, tab: tab ? tab.getName() : '', rows: rows });
+    }
+    return jsonOut(buildMetadata(ss));
+  } catch (err) {
+    return jsonOut({ ok: false, error: err && err.message ? err.message : String(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var ss = getTargetSpreadsheet(body.spreadsheetId);
+    var tabTitle = String(body.tabTitle || 'Attendance').trim().slice(0, 90);
+    var rows = Array.isArray(body.rows) ? body.rows : [];
+
+    var sheet = ss.getSheetByName(tabTitle);
+    if (!sheet) {
+      sheet = ss.insertSheet(tabTitle);
+    }
+
+    var maxRows = Math.max(sheet.getLastRow(), 1);
+    sheet.getRange(1, 1, maxRows, 26).clearContent();
+
+    if (rows.length > 0 && rows[0].length > 0) {
+      var cols = rows[0].length;
+      sheet.getRange(1, 1, rows.length, cols).setValues(rows);
+      sheet.getRange(1, 1, 1, cols).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
+
+    return jsonOut(buildMetadata(ss));
+  } catch (err) {
+    return jsonOut({ ok: false, error: err && err.message ? err.message : String(err) });
+  }
+}`;
+
+export function extractGoogleSheetId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const urlMatch = /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/i.exec(trimmed);
+  if (urlMatch?.[1]) return urlMatch[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+export function isValidAppsScriptUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return /^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/s\/[a-zA-Z0-9_-]+\/exec(?:\?.*)?$/i.test(
+    trimmed
+  );
+}
+
+export function parseCsvRows(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    const next = csvText[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        currentCell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        currentCell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      currentRow.push(currentCell);
+      currentCell = '';
+    } else if (ch === '\r' && next === '\n') {
+      currentRow.push(currentCell);
+      rows.push(currentRow);
+      currentRow = [];
+      currentCell = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      currentRow.push(currentCell);
+      rows.push(currentRow);
+      currentRow = [];
+      currentCell = '';
+    } else {
+      currentCell += ch;
+    }
+  }
+
+  if (currentCell.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentCell);
+    rows.push(currentRow);
+  }
+
+  return rows.filter((r) => r.some((c) => c.trim().length > 0));
+}
+
+export async function readPublicSheetCsv(
+  spreadsheetId: string,
+  tabTitle?: string
+): Promise<string[][]> {
+  const params = new URLSearchParams({ tqx: 'out:csv' });
+  if (tabTitle && tabTitle.trim()) {
+    params.set('sheet', tabTitle.trim());
+  }
+  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    spreadsheetId
+  )}/gviz/tq?${params.toString()}`;
+
+  const res = await fetch(url);
+  const text = await res.text();
+  if (!res.ok || /^\s*<!doctype|^\s*<html/i.test(text)) {
+    throw new Error(
+      'Could not read this Google Sheet directly. Make sure its Share setting is "Anyone with the link can view", or connect an Apps Script Web App URL.'
+    );
+  }
+
+  return parseCsvRows(text);
+}
+
+interface AppsScriptMetadataResponse {
+  ok?: boolean;
+  error?: string;
+  spreadsheetId?: string;
+  title?: string;
+  spreadsheetUrl?: string;
+  sheets?: SheetTabInfo[];
+}
+
+export async function fetchAppsScriptInfo(
+  scriptUrl: string,
+  spreadsheetId?: string
+): Promise<SpreadsheetMetadata> {
+  const url = new URL(scriptUrl.trim());
+  url.searchParams.set('action', 'info');
+  if (spreadsheetId) {
+    url.searchParams.set('spreadsheetId', spreadsheetId);
+  }
+
+  const res = await fetch(url.toString(), { redirect: 'follow' });
+  const text = await res.text();
+  let data: AppsScriptMetadataResponse;
+  try {
+    data = JSON.parse(text) as AppsScriptMetadataResponse;
+  } catch {
+    throw new Error(
+      'Apps Script did not return JSON. Make sure you deployed it as a Web App with "Who has access: Anyone" and copied the /exec URL.'
+    );
+  }
+
+  if (!data.ok || !data.spreadsheetId) {
+    throw new Error(data.error || 'Could not access the Google Sheet via Apps Script.');
+  }
+
+  return {
+    spreadsheetId: data.spreadsheetId,
+    title: data.title || 'Linked Google Sheet',
+    spreadsheetUrl:
+      data.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}`,
+    sheets: Array.isArray(data.sheets) ? data.sheets : [],
+  };
+}
+
+export async function readSheetViaAppsScript(
+  scriptUrl: string,
+  tabTitle: string,
+  spreadsheetId?: string
+): Promise<string[][]> {
+  const url = new URL(scriptUrl.trim());
+  url.searchParams.set('action', 'read');
+  if (tabTitle) url.searchParams.set('tab', tabTitle);
+  if (spreadsheetId) url.searchParams.set('spreadsheetId', spreadsheetId);
+
+  const res = await fetch(url.toString(), { redirect: 'follow' });
+  const text = await res.text();
+  let data: { ok?: boolean; error?: string; rows?: string[][] };
+  try {
+    data = JSON.parse(text) as { ok?: boolean; error?: string; rows?: string[][] };
+  } catch {
+    throw new Error(
+      'Apps Script returned an invalid response. Check that Web App access is set to "Anyone".'
+    );
+  }
+
+  if (!data.ok) {
+    throw new Error(data.error || 'Failed to read rows from the linked Google Sheet.');
+  }
+
+  return Array.isArray(data.rows) ? data.rows : [];
+}
+
+export async function writeRowsViaAppsScript(
+  scriptUrl: string,
+  tabTitle: string,
+  rows: string[][],
+  spreadsheetId?: string
+): Promise<SpreadsheetMetadata> {
+  const res = await fetch(scriptUrl.trim(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action: 'sync',
+      spreadsheetId: spreadsheetId || undefined,
+      tabTitle,
+      rows,
+    }),
+  });
+
+  const text = await res.text();
+  let data: AppsScriptMetadataResponse;
+  try {
+    data = JSON.parse(text) as AppsScriptMetadataResponse;
+  } catch {
+    throw new Error(
+      'Apps Script returned an unexpected response. Verify the Web App deployment has "Who has access: Anyone" and re-deploy a new version if you edited the script.'
+    );
+  }
+
+  if (!data.ok || !data.spreadsheetId) {
+    throw new Error(data.error || 'Failed to sync rows to the Google Sheet.');
+  }
+
+  return {
+    spreadsheetId: data.spreadsheetId,
+    title: data.title || 'Linked Google Sheet',
+    spreadsheetUrl:
+      data.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}`,
+    sheets: Array.isArray(data.sheets) ? data.sheets : [],
+  };
+}
+

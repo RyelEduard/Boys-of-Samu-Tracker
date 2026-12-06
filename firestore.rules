@@ -24,7 +24,19 @@ service cloud.firestore {
 
     function isValidMember(data, memberId) {
       return data.keys().hasAll(['id', 'code', 'name', 'role', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'code', 'name', 'role', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id',
+          'code',
+          'name',
+          'role',
+          'createdByUid',
+          'createdAt',
+          'updatedAt',
+          'tambikeExempt',
+          'tambikeExemptReason',
+          'tambikeExemptedByUid',
+          'tambikeExemptedAt'
+        ]) &&
         data.id == memberId &&
         isValidId(data.id) &&
         data.code is string &&
@@ -36,6 +48,10 @@ service cloud.firestore {
         data.role is string &&
         data.role.size() >= 1 &&
         data.role.size() <= 80 &&
+        (!('tambikeExempt' in data) || data.tambikeExempt is bool) &&
+        (!('tambikeExemptReason' in data) || (data.tambikeExemptReason is string && data.tambikeExemptReason.size() <= 160)) &&
+        (!('tambikeExemptedByUid' in data) || isValidId(data.tambikeExemptedByUid)) &&
+        (!('tambikeExemptedAt' in data) || data.tambikeExemptedAt is timestamp) &&
         isValidId(data.createdByUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -72,7 +88,10 @@ service cloud.firestore {
         isValidId(data.id) &&
         isValidId(data.sessionId) &&
         isValidId(data.memberId) &&
-        attendanceId == data.sessionId + '_' + data.memberId &&
+        (
+          attendanceId == data.sessionId + '_' + data.memberId ||
+          attendanceId.matches('^' + data.sessionId + '_' + data.memberId + '_[a-zA-Z0-9\\-]+$')
+        ) &&
         data.memberCode is string &&
         data.memberCode.size() >= 1 &&
         data.memberCode.size() <= 40 &&
@@ -92,10 +111,22 @@ service cloud.firestore {
 
     function isValidGroupSettings(data) {
       return data.keys().hasAll(['groupName', 'updatedByUid', 'updatedAt']) &&
-        data.keys().hasOnly(['groupName', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'groupName',
+          'linkedSheetId',
+          'linkedSheetTitle',
+          'linkedSheetUrl',
+          'appsScriptUrl',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
         data.groupName is string &&
         data.groupName.size() >= 1 &&
         data.groupName.size() <= 120 &&
+        (!('linkedSheetId' in data) || (data.linkedSheetId is string && data.linkedSheetId.size() <= 200)) &&
+        (!('linkedSheetTitle' in data) || (data.linkedSheetTitle is string && data.linkedSheetTitle.size() <= 200)) &&
+        (!('linkedSheetUrl' in data) || (data.linkedSheetUrl is string && data.linkedSheetUrl.size() <= 500)) &&
+        (!('appsScriptUrl' in data) || (data.appsScriptUrl is string && data.appsScriptUrl.size() <= 500)) &&
         isValidId(data.updatedByUid) &&
         data.updatedAt is timestamp;
     }
@@ -120,7 +151,28 @@ service cloud.firestore {
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'role', 'updatedAt']);
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'tambikeExempt',
+            'tambikeExemptReason',
+            'tambikeExemptedByUid',
+            'tambikeExemptedAt'
+          ]) ||
+          (
+            incoming().tambikeExemptedByUid == request.auth.uid &&
+            incoming().tambikeExemptedAt == request.time
+          )
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code',
+          'name',
+          'role',
+          'tambikeExempt',
+          'tambikeExemptReason',
+          'tambikeExemptedByUid',
+          'tambikeExemptedAt',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(memberId) && isSignedIn();
     }
 
@@ -171,7 +223,15 @@ service cloud.firestore {
         isValidGroupSettings(incoming()) &&
         incoming().updatedByUid == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['groupName', 'updatedByUid', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'groupName',
+          'linkedSheetId',
+          'linkedSheetTitle',
+          'linkedSheetUrl',
+          'appsScriptUrl',
+          'updatedByUid',
+          'updatedAt'
+        ]);
       allow delete: if false;
     }
   }

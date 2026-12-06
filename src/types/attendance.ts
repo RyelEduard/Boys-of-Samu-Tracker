@@ -2,6 +2,8 @@ export type CheckInMethod = 'qr-camera' | 'qr-image' | 'manual';
 
 export type EventType = 'long-ride' | 'tambike' | 'custom';
 
+export type DuplicateScanMode = 'block-session' | 'block-day' | 'allow';
+
 export interface Member {
   id: string;
   code: string;
@@ -10,6 +12,10 @@ export interface Member {
   createdByUid?: string;
   createdAt: string;
   updatedAt?: string;
+  tambikeExempt?: boolean;
+  tambikeExemptReason?: string;
+  tambikeExemptedByUid?: string;
+  tambikeExemptedAt?: string;
 }
 
 export interface Session {
@@ -41,8 +47,11 @@ export interface AppSettings {
   soundEnabled: boolean;
   vibrationEnabled: boolean;
   theme: 'light' | 'dark';
+  duplicateScanMode: DuplicateScanMode;
   linkedSheetId?: string;
   linkedSheetTitle?: string;
+  linkedSheetUrl?: string;
+  appsScriptUrl?: string;
 }
 
 export interface ScanFeedback {

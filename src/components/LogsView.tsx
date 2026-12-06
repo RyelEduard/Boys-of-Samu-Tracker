@@ -48,7 +48,17 @@ export const LogsView: React.FC<LogsViewProps> = ({
   const [newSessionName, setNewSessionName] = useState('');
 
   const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);
-  const recordByMemberId = new Map(sessionRecords.map((r) => [r.memberId, r]));
+  const recordByMemberId = new Map<string, AttendanceRecord>();
+  const scanCountByMemberId = new Map<string, number>();
+  for (const r of sessionRecords) {
+    if (!recordByMemberId.has(r.memberId)) {
+      recordByMemberId.set(r.memberId, r);
+    }
+    scanCountByMemberId.set(
+      r.memberId,
+      (scanCountByMemberId.get(r.memberId) ?? 0) + 1
+    );
+  }
 
   const presentCount = members.filter((m) => recordByMemberId.has(m.id)).length;
   const absentCount = Math.max(0, members.length - presentCount);
@@ -66,7 +76,6 @@ export const LogsView: React.FC<LogsViewProps> = ({
     if (!q) return true;
     return (
       m.name.toLowerCase().includes(q) ||
-      m.code.toLowerCase().includes(q) ||
       m.role.toLowerCase().includes(q)
     );
   });
@@ -136,18 +145,29 @@ export const LogsView: React.FC<LogsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <select
-              aria-label="Select saved attendance session"
-              value={activeSession.id}
-              onChange={(e) => onSelectSession(e.target.value)}
-              className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-semibold max-w-[220px] focus:outline-none focus:ring-2 focus:ring-teal-600"
-            >
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            {(() => {
+              const isSavedSession = sessions.some((s) => s.id === activeSession.id);
+              const dropdownSessions = isSavedSession
+                ? sessions
+                : [activeSession, ...sessions];
+              return (
+                <select
+                  aria-label="Select saved attendance session"
+                  value={activeSession.id}
+                  onChange={(e) => onSelectSession(e.target.value)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-semibold max-w-[240px] focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {dropdownSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {!isSavedSession && s.id === activeSession.id
+                        ? ' (Not saved yet)'
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              );
+            })()}
 
             <button
               type="button"
@@ -324,8 +344,8 @@ export const LogsView: React.FC<LogsViewProps> = ({
                     <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                       {member.name}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                      {member.role} · {member.code}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {member.role}
                     </p>
                   </div>
 
@@ -334,7 +354,12 @@ export const LogsView: React.FC<LogsViewProps> = ({
                       <div className="text-right">
                         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>Present</span>
+                          <span>
+                            Present
+                            {(scanCountByMemberId.get(member.id) ?? 1) > 1
+                              ? ` (${scanCountByMemberId.get(member.id)} scans)`
+                              : ''}
+                          </span>
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                           {new Date(rec.checkedInAt).toLocaleTimeString([], {

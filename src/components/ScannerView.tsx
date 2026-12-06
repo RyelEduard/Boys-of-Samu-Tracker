@@ -24,6 +24,7 @@ import type {
   AppSettings,
   AttendanceRecord,
   CheckInMethod,
+  DuplicateScanMode,
   Member,
   ScanFeedback,
   Session,
@@ -44,7 +45,14 @@ interface ScannerViewProps {
     member: Member,
     sessionId: string,
     method: CheckInMethod
-  ) => Promise<{ status: 'success' | 'duplicate'; record: AttendanceRecord }>;
+  ) => Promise<{
+    status: 'success' | 'duplicate';
+    record: AttendanceRecord;
+    scanCount?: number;
+    duplicateScope?: 'session' | 'day';
+    duplicateSessionName?: string;
+  }>;
+  onChangeDuplicateScanMode: (mode: DuplicateScanMode) => void;
   onRemoveRecord: (recordId: string) => void;
   onToggleSound: () => void;
   onGoToMembers: () => void;
@@ -61,6 +69,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   onSelectEventSession,
   onCreateSession,
   onLogAttendance,
+  onChangeDuplicateScanMode,
   onRemoveRecord,
   onToggleSound,
   onGoToMembers,
@@ -132,10 +141,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       triggerScanFeedback(result.status, settings);
 
       if (result.status === 'success') {
+        const countLabel =
+          result.scanCount && result.scanCount > 1
+            ? ` (Scan #${result.scanCount})`
+            : '';
         setFeedback({
           status: 'success',
-          title: `${matched.name} checked in`,
-          subtitle: `${matched.role} · ${matched.code}`,
+          title: `${matched.name} checked in${countLabel}`,
+          subtitle: matched.role,
           timestamp: timeLabel,
           member: matched,
         });
@@ -144,10 +157,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           [],
           { hour: '2-digit', minute: '2-digit' }
         );
+        const sameDayNote =
+          result.duplicateScope === 'day' && result.duplicateSessionName
+            ? ` in ${result.duplicateSessionName}`
+            : '';
         setFeedback({
           status: 'duplicate',
-          title: `${matched.name} already checked in`,
-          subtitle: `Logged at ${originalTime} · ${matched.code}`,
+          title:
+            result.duplicateScope === 'day'
+              ? `${matched.name} already scanned today`
+              : `${matched.name} already checked in`,
+          subtitle: `Logged at ${originalTime}${sameDayNote}`,
           timestamp: timeLabel,
           member: matched,
         });
@@ -367,7 +387,6 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     if (!q) return true;
     return (
       m.name.toLowerCase().includes(q) ||
-      m.code.toLowerCase().includes(q) ||
       m.role.toLowerCase().includes(q)
     );
   });
@@ -462,9 +481,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
         </div>
 
-        {/* Active Session Switcher */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Active Session & Same-Day Duplicate Scan Rule */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="shrink-0">Active session:</span>
             <select
               aria-label="Switch saved session"
@@ -478,10 +497,38 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </option>
               ))}
             </select>
+            <span className="font-mono tabular-nums ml-1">
+              {presentMemberIds.size} present · {absentCount} absent
+            </span>
           </div>
-          <span className="font-mono tabular-nums">
-            {presentMemberIds.size} scanned · {absentCount} absent
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="shrink-0 font-medium text-slate-600 dark:text-slate-300">
+              Same-day scan:
+            </span>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+              {(
+                [
+                  { id: 'block-session', label: '1 / Session' },
+                  { id: 'block-day', label: '1 / Day' },
+                  { id: 'allow', label: 'Allow Duplicates' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeDuplicateScanMode(opt.id)}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                    settings.duplicateScanMode === opt.id
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -764,7 +811,6 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                         {rec.memberName}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                        {rec.memberCode} ·{' '}
                         {rec.method === 'qr-camera'
                           ? 'Camera QR'
                           : rec.method === 'qr-image'
@@ -829,7 +875,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   type="text"
                   value={manualSearch}
                   onChange={(e) => setManualSearch(e.target.value)}
-                  placeholder="Search member name or ID..."
+                  placeholder="Search member name or role..."
                   className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
@@ -852,11 +898,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                         <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                           {member.name}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                          {member.role} · {member.code}
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {member.role}
                         </p>
                       </div>
-                      {isPresent ? (
+                      {isPresent && settings.duplicateScanMode !== 'allow' ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
                           <CheckCircle2 className="w-4 h-4" />
                           <span>Present</span>
@@ -871,13 +917,19 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                               'manual'
                             );
                             triggerScanFeedback(res.status, settings);
+                            const countSuffix =
+                              res.scanCount && res.scanCount > 1
+                                ? ` (Scan #${res.scanCount})`
+                                : '';
                             setFeedback({
                               status: res.status === 'duplicate' ? 'duplicate' : 'success',
                               title:
                                 res.status === 'duplicate'
-                                  ? `${member.name} already checked in`
-                                  : `${member.name} checked in`,
-                              subtitle: `${member.role} · ${member.code}`,
+                                  ? res.duplicateScope === 'day'
+                                    ? `${member.name} already scanned today`
+                                    : `${member.name} already checked in`
+                                  : `${member.name} checked in${countSuffix}`,
+                              subtitle: member.role,
                               timestamp: new Date().toLocaleTimeString([], {
                                 hour: '2-digit',
                                 minute: '2-digit',
@@ -887,7 +939,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                           }}
                           className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                         >
-                          Check In
+                          {isPresent ? 'Log Again' : 'Check In'}
                         </button>
                       )}
                     </div>

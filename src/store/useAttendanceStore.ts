@@ -21,6 +21,7 @@ import type {
   AppSettings,
   AttendanceRecord,
   CheckInMethod,
+  DuplicateScanMode,
   EventType,
   Member,
   Session,
@@ -36,8 +37,11 @@ interface DevicePrefs {
   soundEnabled: boolean;
   vibrationEnabled: boolean;
   theme: 'light' | 'dark';
+  duplicateScanMode: DuplicateScanMode;
   linkedSheetId?: string;
   linkedSheetTitle?: string;
+  linkedSheetUrl?: string;
+  appsScriptUrl?: string;
   activeSessionId?: string;
 }
 
@@ -54,10 +58,6 @@ function generateId(): string {
     return crypto.randomUUID();
   }
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function formatCode(num: number): string {
-  return `MEM-${String(num).padStart(3, '0')}`;
 }
 
 function sanitizeId(raw: string, fallbackPrefix = 'item'): string {
@@ -113,20 +113,6 @@ function defaultEventSessionName(eventType: EventType, isoDate: string): string 
   return `${formatEventLabel(eventType)} · ${formatReadableDate(isoDate)}`;
 }
 
-function getNextCodeNumber(members: Member[]): number {
-  let maxNum = 0;
-  for (const m of members) {
-    const match = /^MEM-(\d+)$/i.exec(m.code.trim());
-    if (match) {
-      const n = Number(match[1]);
-      if (Number.isFinite(n) && n > maxNum) {
-        maxNum = n;
-      }
-    }
-  }
-  return Math.max(maxNum + 1, members.length + 1);
-}
-
 function loadDevicePrefs(): DevicePrefs {
   try {
     const raw = localStorage.getItem(DEVICE_PREFS_KEY);
@@ -135,15 +121,25 @@ function loadDevicePrefs(): DevicePrefs {
         soundEnabled: true,
         vibrationEnabled: true,
         theme: 'light',
+        duplicateScanMode: 'block-session',
       };
     }
     const parsed = JSON.parse(raw) as Partial<DevicePrefs>;
+    const duplicateScanMode: DuplicateScanMode =
+      parsed.duplicateScanMode === 'allow' ||
+      parsed.duplicateScanMode === 'block-day' ||
+      parsed.duplicateScanMode === 'block-session'
+        ? parsed.duplicateScanMode
+        : 'block-session';
     return {
       soundEnabled: parsed.soundEnabled ?? true,
       vibrationEnabled: parsed.vibrationEnabled ?? true,
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
+      duplicateScanMode,
       linkedSheetId: parsed.linkedSheetId,
       linkedSheetTitle: parsed.linkedSheetTitle,
+      linkedSheetUrl: parsed.linkedSheetUrl,
+      appsScriptUrl: parsed.appsScriptUrl,
       activeSessionId: parsed.activeSessionId,
     };
   } catch {
@@ -151,6 +147,7 @@ function loadDevicePrefs(): DevicePrefs {
       soundEnabled: true,
       vibrationEnabled: true,
       theme: 'light',
+      duplicateScanMode: 'block-session',
     };
   }
 }
@@ -176,7 +173,15 @@ export function useAttendanceStore() {
   const [members, setMembers] = useState<Member[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [attendanceLoaded, setAttendanceLoaded] = useState(false);
+  const [draftSession, setDraftSession] = useState<Session | null>(null);
   const [cloudGroupName, setCloudGroupName] = useState<string>('My Group');
+  const [cloudSheetSettings, setCloudSheetSettings] = useState<{
+    linkedSheetId?: string;
+    linkedSheetTitle?: string;
+    linkedSheetUrl?: string;
+    appsScriptUrl?: string;
+  }>({});
   const [draftGroupName, setDraftGroupName] = useState<string | null>(null);
   const groupSaveTimerRef = useRef<number | null>(null);
 
@@ -213,6 +218,8 @@ export function useAttendanceStore() {
         setMembers([]);
         setSessions([]);
         setRecords([]);
+        setAttendanceLoaded(false);
+        setDraftSession(null);
       }
     });
     return unsub;
@@ -254,6 +261,18 @@ export function useAttendanceStore() {
             createdByUid: data.createdByUid ? String(data.createdByUid) : undefined,
             createdAt: timestampToIso(data.createdAt),
             updatedAt: timestampToIso(data.updatedAt),
+            tambikeExempt: Boolean(data.tambikeExempt),
+            tambikeExemptReason:
+              typeof data.tambikeExemptReason === 'string'
+                ? data.tambikeExemptReason
+                : undefined,
+            tambikeExemptedByUid:
+              typeof data.tambikeExemptedByUid === 'string'
+                ? data.tambikeExemptedByUid
+                : undefined,
+            tambikeExemptedAt: data.tambikeExemptedAt
+              ? timestampToIso(data.tambikeExemptedAt)
+              : undefined,
           };
         });
         setMembers(list);
@@ -317,6 +336,7 @@ export function useAttendanceStore() {
           };
         });
         setRecords(list);
+        setAttendanceLoaded(true);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'attendance');
@@ -331,6 +351,16 @@ export function useAttendanceStore() {
           if (typeof data.groupName === 'string' && data.groupName.trim()) {
             setCloudGroupName(data.groupName);
           }
+          setCloudSheetSettings({
+            linkedSheetId:
+              typeof data.linkedSheetId === 'string' ? data.linkedSheetId : undefined,
+            linkedSheetTitle:
+              typeof data.linkedSheetTitle === 'string' ? data.linkedSheetTitle : undefined,
+            linkedSheetUrl:
+              typeof data.linkedSheetUrl === 'string' ? data.linkedSheetUrl : undefined,
+            appsScriptUrl:
+              typeof data.appsScriptUrl === 'string' ? data.appsScriptUrl : undefined,
+          });
         }
       },
       (err) => {
@@ -359,15 +389,33 @@ export function useAttendanceStore() {
     };
   }, []);
 
-  const displaySessions = sessions.length > 0 ? sessions : [fallbackSession];
+  const recordedSessions = useMemo(() => {
+    if (!attendanceLoaded) return sessions;
+    const withRecords = new Set(records.map((r) => r.sessionId));
+    return sessions.filter((s) => withRecords.has(s.id));
+  }, [attendanceLoaded, records, sessions]);
 
   const activeSession = useMemo<Session>(() => {
+    if (draftSession) {
+      const savedMatch = recordedSessions.find((s) => s.id === draftSession.id);
+      if (savedMatch) return savedMatch;
+      if (!devicePrefs.activeSessionId || devicePrefs.activeSessionId === draftSession.id) {
+        return draftSession;
+      }
+    }
     if (devicePrefs.activeSessionId) {
-      const found = displaySessions.find((s) => s.id === devicePrefs.activeSessionId);
+      const found = recordedSessions.find((s) => s.id === devicePrefs.activeSessionId);
       if (found) return found;
     }
-    return displaySessions[0];
-  }, [devicePrefs.activeSessionId, displaySessions]);
+    return recordedSessions[0] ?? fallbackSession;
+  }, [devicePrefs.activeSessionId, draftSession, fallbackSession, recordedSessions]);
+
+  const displaySessions = useMemo(() => {
+    if (draftSession && !recordedSessions.some((s) => s.id === draftSession.id)) {
+      return [draftSession, ...recordedSessions];
+    }
+    return recordedSessions.length > 0 ? recordedSessions : [fallbackSession];
+  }, [draftSession, fallbackSession, recordedSessions]);
 
   const settings: AppSettings = useMemo(
     () => ({
@@ -375,10 +423,25 @@ export function useAttendanceStore() {
       soundEnabled: devicePrefs.soundEnabled,
       vibrationEnabled: devicePrefs.vibrationEnabled,
       theme: devicePrefs.theme,
-      linkedSheetId: devicePrefs.linkedSheetId,
-      linkedSheetTitle: devicePrefs.linkedSheetTitle,
+      duplicateScanMode: devicePrefs.duplicateScanMode,
+      linkedSheetId:
+        cloudSheetSettings.linkedSheetId !== undefined
+          ? cloudSheetSettings.linkedSheetId
+          : devicePrefs.linkedSheetId,
+      linkedSheetTitle:
+        cloudSheetSettings.linkedSheetTitle !== undefined
+          ? cloudSheetSettings.linkedSheetTitle
+          : devicePrefs.linkedSheetTitle,
+      linkedSheetUrl:
+        cloudSheetSettings.linkedSheetUrl !== undefined
+          ? cloudSheetSettings.linkedSheetUrl
+          : devicePrefs.linkedSheetUrl,
+      appsScriptUrl:
+        cloudSheetSettings.appsScriptUrl !== undefined
+          ? cloudSheetSettings.appsScriptUrl
+          : devicePrefs.appsScriptUrl,
     }),
-    [cloudGroupName, devicePrefs, draftGroupName]
+    [cloudGroupName, cloudSheetSettings, devicePrefs, draftGroupName]
   );
 
   // Ensure a session document exists in Firestore before logging attendance to it
@@ -414,10 +477,9 @@ export function useAttendanceStore() {
       const cleanName = input.name.trim().slice(0, 120);
       if (!cleanName || !user) return null;
 
-      const codeNum = getNextCodeNumber(members);
-      const cleanCode = (input.code?.trim() || formatCode(codeNum)).slice(0, 40);
-      const cleanRole = (input.role?.trim() || 'Member').slice(0, 80);
       const id = generateId();
+      const cleanCode = (input.code?.trim() || id).slice(0, 40);
+      const cleanRole = (input.role?.trim() || 'Member').slice(0, 80);
 
       try {
         await setDoc(doc(db, 'members', id), {
@@ -441,7 +503,7 @@ export function useAttendanceStore() {
         handleFirestoreError(err, OperationType.CREATE, `members/${id}`);
       }
     },
-    [members, user]
+    [user]
   );
 
   const bulkAddMembers = useCallback(
@@ -453,15 +515,14 @@ export function useAttendanceStore() {
         .filter(Boolean);
       if (lines.length === 0) return 0;
 
-      let nextNum = getNextCodeNumber(members);
       const additions = lines
         .map((line) => {
           const parts = line.split(',').map((p) => p.trim());
           const name = (parts[0] ?? '').slice(0, 120);
           if (!name) return null;
           const role = (parts[1] || 'Member').slice(0, 80);
-          const code = (parts[2] || formatCode(nextNum++)).slice(0, 40);
           const id = generateId();
+          const code = (parts[2] || id).slice(0, 40);
           return { id, code, name, role };
         })
         .filter((x): x is { id: string; code: string; name: string; role: string } => Boolean(x));
@@ -489,7 +550,7 @@ export function useAttendanceStore() {
         handleFirestoreError(err, OperationType.CREATE, 'members');
       }
     },
-    [members, user]
+    [user]
   );
 
   const updateMember = useCallback(
@@ -523,6 +584,27 @@ export function useAttendanceStore() {
     [members]
   );
 
+  const setMemberTambikeExempt = useCallback(
+    async (memberId: string, exempt: boolean, reason?: string) => {
+      if (!user) return;
+      const cleanReason = exempt
+        ? (reason?.trim() || 'Excused').slice(0, 160)
+        : '';
+      try {
+        await updateDoc(doc(db, 'members', memberId), {
+          tambikeExempt: exempt,
+          tambikeExemptReason: cleanReason,
+          tambikeExemptedByUid: user.uid,
+          tambikeExemptedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `members/${memberId}`);
+      }
+    },
+    [user]
+  );
+
   const deleteMember = useCallback(async (id: string) => {
     try {
       const attSnap = await getDocs(
@@ -546,30 +628,18 @@ export function useAttendanceStore() {
       ).slice(0, 160);
       const id = generateId();
 
-      try {
-        await setDoc(doc(db, 'sessions', id), {
-          id,
-          name: cleanName,
-          date: targetDate,
-          eventType,
-          finalized: false,
-          createdByUid: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        setDevicePrefs((prev) => ({ ...prev, activeSessionId: id }));
-        return {
-          id,
-          name: cleanName,
-          date: targetDate,
-          eventType,
-          finalized: false,
-          createdByUid: user.uid,
-          createdAt: new Date().toISOString(),
-        } satisfies Session;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `sessions/${id}`);
-      }
+      const newDraft: Session = {
+        id,
+        name: cleanName,
+        date: targetDate,
+        eventType,
+        finalized: false,
+        createdByUid: user.uid,
+        createdAt: new Date().toISOString(),
+      };
+      setDraftSession(newDraft);
+      setDevicePrefs((prev) => ({ ...prev, activeSessionId: id }));
+      return newDraft;
     },
     [user]
   );
@@ -578,36 +648,28 @@ export function useAttendanceStore() {
     async (eventType: 'long-ride' | 'tambike', date?: string) => {
       if (!user) return;
       const targetDate = date || todayIsoDate();
-      const existing = sessions.find(
+      const existing = recordedSessions.find(
         (s) => s.eventType === eventType && s.date === targetDate
       );
       if (existing) {
+        setDraftSession(null);
         setDevicePrefs((prev) => ({ ...prev, activeSessionId: existing.id }));
         return;
       }
 
       const id = `${eventType}-${targetDate}`;
-      try {
-        const ref = doc(db, 'sessions', id);
-        const snap = await getDoc(ref);
-        if (!snap.exists()) {
-          await setDoc(ref, {
-            id,
-            name: defaultEventSessionName(eventType, targetDate).slice(0, 160),
-            date: targetDate,
-            eventType,
-            finalized: false,
-            createdByUid: user.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        setDevicePrefs((prev) => ({ ...prev, activeSessionId: id }));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `sessions/${id}`);
-      }
+      setDraftSession({
+        id,
+        name: defaultEventSessionName(eventType, targetDate).slice(0, 160),
+        date: targetDate,
+        eventType,
+        finalized: false,
+        createdByUid: user.uid,
+        createdAt: new Date().toISOString(),
+      });
+      setDevicePrefs((prev) => ({ ...prev, activeSessionId: id }));
     },
-    [sessions, user]
+    [recordedSessions, user]
   );
 
   const toggleSessionFinalized = useCallback(
@@ -627,6 +689,7 @@ export function useAttendanceStore() {
   );
 
   const setActiveSession = useCallback((sessionId: string) => {
+    setDraftSession(null);
     setDevicePrefs((prev) => ({ ...prev, activeSessionId: sessionId }));
   }, []);
 
@@ -645,16 +708,17 @@ export function useAttendanceStore() {
         attSnap.docs.forEach((d) => batch.delete(d.ref));
         await batch.commit();
 
+        setDraftSession((prev) => (prev?.id === sessionId ? null : prev));
         setDevicePrefs((prev) => {
           if (prev.activeSessionId !== sessionId) return prev;
-          const remaining = sessions.filter((s) => s.id !== sessionId);
+          const remaining = recordedSessions.filter((s) => s.id !== sessionId);
           return { ...prev, activeSessionId: remaining[0]?.id };
         });
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `sessions/${sessionId}`);
       }
     },
-    [sessions]
+    [recordedSessions]
   );
 
   const logAttendance = useCallback(
@@ -662,7 +726,13 @@ export function useAttendanceStore() {
       member: Member,
       sessionId: string,
       method: CheckInMethod
-    ): Promise<{ status: 'success' | 'duplicate'; record: AttendanceRecord }> => {
+    ): Promise<{
+      status: 'success' | 'duplicate';
+      record: AttendanceRecord;
+      scanCount?: number;
+      duplicateScope?: 'session' | 'day';
+      duplicateSessionName?: string;
+    }> => {
       if (!user) {
         throw new Error('Admin sign-in is required to log attendance.');
       }
@@ -671,37 +741,78 @@ export function useAttendanceStore() {
         displaySessions.find((s) => s.id === sessionId) ?? activeSession;
       await ensureSessionInFirestore(targetSession);
 
-      const attendanceId = `${targetSession.id}_${member.id}`;
-      const localMatch = records.find(
-        (r) => r.id === attendanceId || (r.sessionId === targetSession.id && r.memberId === member.id)
+      const scanMode = devicePrefs.duplicateScanMode;
+      const existingSessionRecords = records.filter(
+        (r) => r.sessionId === targetSession.id && r.memberId === member.id
       );
-      if (localMatch) {
-        return { status: 'duplicate', record: localMatch };
+
+      if (scanMode === 'block-day') {
+        const sessionDateById = new Map(displaySessions.map((s) => [s.id, s.date]));
+        const sessionNameById = new Map(displaySessions.map((s) => [s.id, s.name]));
+        const sameDayMatch = records.find(
+          (r) =>
+            r.memberId === member.id &&
+            sessionDateById.get(r.sessionId) === targetSession.date
+        );
+        if (sameDayMatch) {
+          return {
+            status: 'duplicate',
+            record: sameDayMatch,
+            duplicateScope:
+              sameDayMatch.sessionId === targetSession.id ? 'session' : 'day',
+            duplicateSessionName: sessionNameById.get(sameDayMatch.sessionId),
+          };
+        }
+      }
+
+      const baseAttendanceId = `${targetSession.id}_${member.id}`.slice(0, 128);
+      if (scanMode !== 'allow' && existingSessionRecords.length > 0) {
+        return {
+          status: 'duplicate',
+          record: existingSessionRecords[0],
+          duplicateScope: 'session',
+        };
+      }
+
+      let attendanceId = baseAttendanceId;
+      if (scanMode === 'allow' && existingSessionRecords.length > 0) {
+        const suffix = `${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`;
+        attendanceId = `${baseAttendanceId}_${suffix}`.slice(0, 128);
       }
 
       const attRef = doc(db, 'attendance', attendanceId);
       try {
-        const snap = await getDoc(attRef);
-        if (snap.exists()) {
-          const data = snap.data();
-          const existingRecord: AttendanceRecord = {
-            id: attendanceId,
-            sessionId: String(data.sessionId ?? targetSession.id),
-            memberId: String(data.memberId ?? member.id),
-            memberCode: String(data.memberCode ?? member.code),
-            memberName: String(data.memberName ?? member.name),
-            memberRole: String(data.memberRole ?? member.role),
-            method:
-              data.method === 'qr-camera' ||
-              data.method === 'qr-image' ||
-              data.method === 'manual'
-                ? data.method
-                : method,
-            loggedByUid: data.loggedByUid ? String(data.loggedByUid) : undefined,
-            loggedByEmail: data.loggedByEmail ? String(data.loggedByEmail) : undefined,
-            checkedInAt: timestampToIso(data.checkedInAt),
-          };
-          return { status: 'duplicate', record: existingRecord };
+        if (scanMode !== 'allow') {
+          const snap = await getDoc(attRef);
+          if (snap.exists()) {
+            const data = snap.data();
+            const existingRecord: AttendanceRecord = {
+              id: attendanceId,
+              sessionId: String(data.sessionId ?? targetSession.id),
+              memberId: String(data.memberId ?? member.id),
+              memberCode: String(data.memberCode ?? member.code),
+              memberName: String(data.memberName ?? member.name),
+              memberRole: String(data.memberRole ?? member.role),
+              method:
+                data.method === 'qr-camera' ||
+                data.method === 'qr-image' ||
+                data.method === 'manual'
+                  ? data.method
+                  : method,
+              loggedByUid: data.loggedByUid ? String(data.loggedByUid) : undefined,
+              loggedByEmail: data.loggedByEmail
+                ? String(data.loggedByEmail)
+                : undefined,
+              checkedInAt: timestampToIso(data.checkedInAt),
+            };
+            return {
+              status: 'duplicate',
+              record: existingRecord,
+              duplicateScope: 'session',
+            };
+          }
         }
 
         const adminEmail = (user.email || 'admin@passcheck.local').slice(0, 160);
@@ -718,6 +829,8 @@ export function useAttendanceStore() {
           checkedInAt: serverTimestamp(),
         });
 
+        setDraftSession((prev) => (prev?.id === targetSession.id ? null : prev));
+
         const newRecord: AttendanceRecord = {
           id: attendanceId,
           sessionId: targetSession.id,
@@ -730,61 +843,152 @@ export function useAttendanceStore() {
           loggedByEmail: adminEmail,
           checkedInAt: new Date().toISOString(),
         };
-        return { status: 'success', record: newRecord };
+        return {
+          status: 'success',
+          record: newRecord,
+          scanCount: existingSessionRecords.length + 1,
+        };
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `attendance/${attendanceId}`);
       }
     },
-    [activeSession, displaySessions, ensureSessionInFirestore, records, user]
+    [
+      activeSession,
+      devicePrefs.duplicateScanMode,
+      displaySessions,
+      ensureSessionInFirestore,
+      records,
+      user,
+    ]
   );
 
-  const removeAttendanceRecord = useCallback(async (recordId: string) => {
-    try {
-      await deleteDoc(doc(db, 'attendance', recordId));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `attendance/${recordId}`);
-    }
-  }, []);
+  const removeAttendanceRecord = useCallback(
+    async (recordId: string) => {
+      const targetRec = records.find((r) => r.id === recordId);
+      try {
+        await deleteDoc(doc(db, 'attendance', recordId));
+        if (targetRec) {
+          const remainingForSession = records.some(
+            (r) => r.sessionId === targetRec.sessionId && r.id !== recordId
+          );
+          if (!remainingForSession) {
+            const emptySess = sessions.find((s) => s.id === targetRec.sessionId);
+            if (emptySess && activeSession.id === emptySess.id) {
+              setDraftSession(emptySess);
+            }
+            await deleteDoc(doc(db, 'sessions', targetRec.sessionId));
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `attendance/${recordId}`);
+      }
+    },
+    [activeSession.id, records, sessions]
+  );
 
-  const clearSessionLogs = useCallback(async (sessionId: string) => {
-    try {
-      const attSnap = await getDocs(
-        query(
-          collection(db, 'attendance'),
-          where('sessionId', '==', sessionId),
-          limit(400)
-        )
-      );
-      if (attSnap.empty) return;
-      const batch = writeBatch(db);
-      attSnap.docs.forEach((d) => batch.delete(d.ref));
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `attendance`);
-    }
-  }, []);
+  const clearSessionLogs = useCallback(
+    async (sessionId: string) => {
+      try {
+        const attSnap = await getDocs(
+          query(
+            collection(db, 'attendance'),
+            where('sessionId', '==', sessionId),
+            limit(400)
+          )
+        );
+        const batch = writeBatch(db);
+        attSnap.docs.forEach((d) => batch.delete(d.ref));
+        batch.delete(doc(db, 'sessions', sessionId));
+        await batch.commit();
+
+        const clearedSess = sessions.find((s) => s.id === sessionId);
+        if (clearedSess && activeSession.id === sessionId) {
+          setDraftSession(clearedSess);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `attendance`);
+      }
+    },
+    [activeSession.id, sessions]
+  );
 
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
-      if (
+      const hasLocalOrSheetPatch =
         patch.soundEnabled !== undefined ||
         patch.vibrationEnabled !== undefined ||
         patch.theme !== undefined ||
+        patch.duplicateScanMode !== undefined ||
         patch.linkedSheetId !== undefined ||
-        patch.linkedSheetTitle !== undefined
-      ) {
+        patch.linkedSheetTitle !== undefined ||
+        patch.linkedSheetUrl !== undefined ||
+        patch.appsScriptUrl !== undefined;
+
+      if (hasLocalOrSheetPatch) {
         setDevicePrefs((prev) => ({
           ...prev,
           soundEnabled: patch.soundEnabled ?? prev.soundEnabled,
           vibrationEnabled: patch.vibrationEnabled ?? prev.vibrationEnabled,
           theme: patch.theme ?? prev.theme,
+          duplicateScanMode: patch.duplicateScanMode ?? prev.duplicateScanMode,
           linkedSheetId:
             patch.linkedSheetId !== undefined ? patch.linkedSheetId : prev.linkedSheetId,
           linkedSheetTitle:
             patch.linkedSheetTitle !== undefined
               ? patch.linkedSheetTitle
               : prev.linkedSheetTitle,
+          linkedSheetUrl:
+            patch.linkedSheetUrl !== undefined ? patch.linkedSheetUrl : prev.linkedSheetUrl,
+          appsScriptUrl:
+            patch.appsScriptUrl !== undefined ? patch.appsScriptUrl : prev.appsScriptUrl,
         }));
+      }
+
+      const hasCloudSheetPatch =
+        patch.linkedSheetId !== undefined ||
+        patch.linkedSheetTitle !== undefined ||
+        patch.linkedSheetUrl !== undefined ||
+        patch.appsScriptUrl !== undefined;
+
+      if (hasCloudSheetPatch && user) {
+        const nextSheetState = {
+          linkedSheetId: (
+            patch.linkedSheetId !== undefined
+              ? patch.linkedSheetId
+              : cloudSheetSettings.linkedSheetId ?? devicePrefs.linkedSheetId ?? ''
+          ).slice(0, 200),
+          linkedSheetTitle: (
+            patch.linkedSheetTitle !== undefined
+              ? patch.linkedSheetTitle
+              : cloudSheetSettings.linkedSheetTitle ?? devicePrefs.linkedSheetTitle ?? ''
+          ).slice(0, 200),
+          linkedSheetUrl: (
+            patch.linkedSheetUrl !== undefined
+              ? patch.linkedSheetUrl
+              : cloudSheetSettings.linkedSheetUrl ?? devicePrefs.linkedSheetUrl ?? ''
+          ).slice(0, 500),
+          appsScriptUrl: (
+            patch.appsScriptUrl !== undefined
+              ? patch.appsScriptUrl
+              : cloudSheetSettings.appsScriptUrl ?? devicePrefs.appsScriptUrl ?? ''
+          ).slice(0, 500),
+        };
+        setCloudSheetSettings(nextSheetState);
+        const safeGroupName =
+          (draftGroupName ?? cloudGroupName).trim().slice(0, 120) || 'My Group';
+
+        setDoc(
+          doc(db, 'settings', 'group'),
+          {
+            groupName: safeGroupName,
+            ...nextSheetState,
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch((err) => {
+          handleFirestoreError(err, OperationType.WRITE, 'settings/group');
+        });
       }
 
       if (patch.groupName !== undefined) {
@@ -799,11 +1003,15 @@ export function useAttendanceStore() {
         if (trimmed.length >= 1 && user) {
           groupSaveTimerRef.current = window.setTimeout(async () => {
             try {
-              await setDoc(doc(db, 'settings', 'group'), {
-                groupName: trimmed,
-                updatedByUid: user.uid,
-                updatedAt: serverTimestamp(),
-              });
+              await setDoc(
+                doc(db, 'settings', 'group'),
+                {
+                  groupName: trimmed,
+                  updatedByUid: user.uid,
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              );
               setDraftGroupName(null);
             } catch (err) {
               handleFirestoreError(err, OperationType.WRITE, 'settings/group');
@@ -812,7 +1020,19 @@ export function useAttendanceStore() {
         }
       }
     },
-    [user]
+    [
+      cloudGroupName,
+      cloudSheetSettings.appsScriptUrl,
+      cloudSheetSettings.linkedSheetId,
+      cloudSheetSettings.linkedSheetTitle,
+      cloudSheetSettings.linkedSheetUrl,
+      devicePrefs.appsScriptUrl,
+      devicePrefs.linkedSheetId,
+      devicePrefs.linkedSheetTitle,
+      devicePrefs.linkedSheetUrl,
+      draftGroupName,
+      user,
+    ]
   );
 
   const loadSampleGroup = useCallback(async () => {
@@ -824,7 +1044,6 @@ export function useAttendanceStore() {
       { name: 'Devon Brooks', role: 'Member' },
       { name: 'Sofia Alvarez', role: 'Treasurer' },
     ];
-    let nextNum = getNextCodeNumber(members);
     const existingNames = new Set(members.map((m) => m.name.toLowerCase()));
     const toCreate = sampleMembers.filter(
       (s) => !existingNames.has(s.name.toLowerCase())
@@ -837,7 +1056,7 @@ export function useAttendanceStore() {
         const id = generateId();
         batch.set(doc(db, 'members', id), {
           id,
-          code: formatCode(nextNum++),
+          code: id.slice(0, 40),
           name: s.name,
           role: s.role,
           createdByUid: user.uid,
@@ -894,7 +1113,7 @@ export function useAttendanceStore() {
           memberIdMap.set(String(m.id), validId);
           return {
             id: validId,
-            code: String(m.code || 'MEM-001').slice(0, 40),
+            code: String(m.code || validId).slice(0, 40),
             name: m.name.trim().slice(0, 120),
             role: String(m.role || 'Member').slice(0, 80),
           };
@@ -1053,7 +1272,6 @@ export function useAttendanceStore() {
 
       const rows = [
         [
-          'Member ID',
           'Name',
           'Role',
           'Status',
@@ -1067,7 +1285,6 @@ export function useAttendanceStore() {
         ...members.map((m) => {
           const rec = recordByMember.get(m.id);
           return [
-            m.code,
             m.name,
             m.role,
             rec ? 'Present' : 'Absent',
@@ -1103,7 +1320,7 @@ export function useAttendanceStore() {
     setUser,
     authReady,
     members,
-    sessions: displaySessions,
+    sessions: recordedSessions,
     records,
     activeSession,
     settings,
@@ -1111,6 +1328,7 @@ export function useAttendanceStore() {
     addMember,
     bulkAddMembers,
     updateMember,
+    setMemberTambikeExempt,
     deleteMember,
     createSession,
     selectOrCreateEventSession,

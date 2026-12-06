@@ -5,6 +5,7 @@ import {
   CloudUpload,
   Download,
   FileSpreadsheet,
+  Link2,
   LogOut,
   Moon,
   ShieldCheck,
@@ -186,18 +187,41 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 Google Sheets Sync
               </h2>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {needsAuth
-                  ? 'Sign in with Google to import your group roster and sync ride attendance logs directly to Google Sheets.'
-                  : `Connected as ${googleUser?.email ?? 'Google User'}${
+                {settings.appsScriptUrl || settings.linkedSheetUrl || settings.linkedSheetId
+                  ? `Direct link active${
                       settings.linkedSheetTitle
-                        ? ` · Linked sheet: ${settings.linkedSheetTitle}`
+                        ? ` · ${settings.linkedSheetTitle}`
                         : ''
-                    }`}
+                    }${
+                      settings.appsScriptUrl
+                        ? ' (Sync & Import ready)'
+                        : ' (Import ready)'
+                    }`
+                  : !needsAuth
+                    ? `Connected as ${googleUser?.email ?? 'Google User'}${
+                        settings.linkedSheetTitle
+                          ? ` · Linked sheet: ${settings.linkedSheetTitle}`
+                          : ''
+                      }`
+                    : 'Link a Google Sheet directly with a URL (works with any email and Android APK), or sign in with Google.'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onOpenGoogleSheets('sync-session')}
+              className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Link2 className="w-4 h-4" />
+              <span>
+                {settings.appsScriptUrl || settings.linkedSheetUrl || !needsAuth
+                  ? 'Manage Google Sheets'
+                  : 'Link Google Sheet Directly'}
+              </span>
+            </button>
+
             {needsAuth ? (
               <GoogleSignInButton
                 onClick={handleSignInClick}
@@ -205,24 +229,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 label={signingIn ? 'Signing in...' : 'Sign in with Google'}
               />
             ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenGoogleSheets('sync-session')}
-                  className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>Manage Google Sheets</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoogleSignOut}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>Disconnect Sheets</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={onGoogleSignOut}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Disconnect Google</span>
+              </button>
             )}
           </div>
 
@@ -402,52 +416,58 @@ export const SetupView: React.FC<SetupViewProps> = ({
               {sessions.length} total
             </span>
           </div>
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
-            {sessions.map((session) => {
-              const count = records.filter((r) => r.sessionId === session.id).length;
-              const isActive = session.id === activeSessionId;
-              return (
-                <li
-                  key={session.id}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectSession(session.id)}
-                    className="min-w-0 text-left flex-1 cursor-pointer"
+          {sessions.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              No saved sessions yet. Dates appear here only once at least one attendance check-in is logged.
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
+              {sessions.map((session) => {
+                const count = records.filter((r) => r.sessionId === session.id).length;
+                const isActive = session.id === activeSessionId;
+                return (
+                  <li
+                    key={session.id}
+                    className="px-5 py-3.5 flex items-center justify-between gap-3"
                   >
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                      {session.name}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                      {session.date} · {formatEventLabel(session.eventType)} · {count} check-ins
-                      {isActive ? ' · Active' : ''}
-                    </p>
-                  </button>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {count > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onClearSessionLogs(session.id)}
-                        className="min-h-[40px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
                     <button
                       type="button"
-                      onClick={() => onDeleteSession(session.id)}
-                      aria-label={`Delete session ${session.name}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      onClick={() => onSelectSession(session.id)}
+                      className="min-w-0 text-left flex-1 cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {session.name}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        {session.date} · {formatEventLabel(session.eventType)} · {count} check-ins
+                        {isActive ? ' · Active' : ''}
+                      </p>
                     </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {count > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onClearSessionLogs(session.id)}
+                          className="min-h-[40px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSession(session.id)}
+                        aria-label={`Delete session ${session.name}`}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
 
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">

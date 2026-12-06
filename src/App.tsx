@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ClipboardList,
+  Coffee,
   FileSpreadsheet,
   Moon,
   QrCode,
@@ -25,13 +26,18 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScannerView } from './components/ScannerView';
 import { SetupView } from './components/SetupView';
-import { useAttendanceStore } from './store/useAttendanceStore';
+import {
+  computeTambikeSummaries,
+  getCountedTambikeSessions,
+  TambikeTrackerView,
+} from './components/TambikeTrackerView';
+import { todayIsoDate, useAttendanceStore } from './store/useAttendanceStore';
 import {
   clearCachedAccessToken,
   googleSignIn,
 } from './utils/googleAuth';
 
-type NavTab = 'scan' | 'members' | 'logs' | 'setup';
+type NavTab = 'scan' | 'members' | 'logs' | 'tambikes' | 'setup';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('members');
@@ -64,6 +70,18 @@ export default function App() {
     [updateSettings]
   );
 
+  const handleSaveDirectLink = useCallback(
+    (link: {
+      linkedSheetId: string;
+      linkedSheetTitle: string;
+      linkedSheetUrl: string;
+      appsScriptUrl: string;
+    }) => {
+      updateSettings(link);
+    },
+    [updateSettings]
+  );
+
   const handleSheetsAuthUpdated = useCallback(
     (user: NonNullable<typeof store.user>, token: string) => {
       setStoreUser(user);
@@ -90,6 +108,21 @@ export default function App() {
     await store.signOutAdmin();
   };
 
+  const countedTambikes = useMemo(
+    () => getCountedTambikeSessions(store.sessions, store.records),
+    [store.sessions, store.records]
+  );
+
+  const flaggedTambikeCount = useMemo(() => {
+    const summaries = computeTambikeSummaries(
+      store.members,
+      countedTambikes,
+      store.records,
+      todayIsoDate().slice(0, 7)
+    );
+    return summaries.filter((s) => s.isFlagged).length;
+  }, [countedTambikes, store.members, store.records]);
+
   if (!store.authReady || !store.user) {
     return (
       <AdminAuthScreen
@@ -105,10 +138,18 @@ export default function App() {
     label: string;
     mobileLabel: string;
     icon: typeof ScanLine;
+    badge?: number;
   }> = [
     { id: 'members', label: 'Passes', mobileLabel: 'Passes', icon: Users },
     { id: 'scan', label: 'Scanner', mobileLabel: 'Scanner', icon: ScanLine },
-    { id: 'logs', label: 'Attendance Log', mobileLabel: 'Attendance', icon: ClipboardList },
+    { id: 'logs', label: 'Attendance Log', mobileLabel: 'Logs', icon: ClipboardList },
+    {
+      id: 'tambikes',
+      label: 'Tambike Tracker',
+      mobileLabel: 'Tambike',
+      icon: Coffee,
+      badge: flaggedTambikeCount > 0 ? flaggedTambikeCount : undefined,
+    },
     { id: 'setup', label: 'Setup', mobileLabel: 'Setup', icon: SlidersHorizontal },
   ];
 
@@ -116,6 +157,7 @@ export default function App() {
     members: 'Group QR Passes',
     scan: 'QR Attendance Scanner',
     logs: 'Attendance Log',
+    tambikes: 'Tambike Streak & Monthly Tracker',
     setup: 'Admin & App Setup',
   };
 
@@ -150,7 +192,12 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.badge !== undefined && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold font-mono tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -222,7 +269,13 @@ export default function App() {
               className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>{needsGoogleAuth ? 'Connect Google Sheets' : 'Google Sheets'}</span>
+              <span>
+                {store.settings.appsScriptUrl ||
+                store.settings.linkedSheetUrl ||
+                !needsGoogleAuth
+                  ? 'Google Sheets'
+                  : 'Link Google Sheet'}
+              </span>
             </button>
             <button
               type="button"
@@ -281,6 +334,9 @@ export default function App() {
               onSelectEventSession={store.selectOrCreateEventSession}
               onCreateSession={(name, date) => store.createSession(name, date)}
               onLogAttendance={store.logAttendance}
+              onChangeDuplicateScanMode={(duplicateScanMode) =>
+                store.updateSettings({ duplicateScanMode })
+              }
               onRemoveRecord={store.removeAttendanceRecord}
               onToggleSound={() =>
                 store.updateSettings({
@@ -307,6 +363,15 @@ export default function App() {
               }
               onRemoveRecord={store.removeAttendanceRecord}
               onOpenGoogleSheets={openGoogleSheets}
+            />
+          )}
+
+          {activeTab === 'tambikes' && (
+            <TambikeTrackerView
+              members={store.members}
+              sessions={store.sessions}
+              records={store.records}
+              onSetTambikeExempt={store.setMemberTambikeExempt}
             />
           )}
 
@@ -347,7 +412,10 @@ export default function App() {
         groupName={store.settings.groupName}
         linkedSheetId={store.settings.linkedSheetId}
         linkedSheetTitle={store.settings.linkedSheetTitle}
+        linkedSheetUrl={store.settings.linkedSheetUrl}
+        appsScriptUrl={store.settings.appsScriptUrl}
         onLinkSheet={handleLinkSheet}
+        onSaveDirectLink={handleSaveDirectLink}
         onImportMembers={store.bulkAddMembers}
         onAuthUpdated={handleSheetsAuthUpdated}
         onSignedOut={handleSignedOutSheets}
@@ -359,7 +427,7 @@ export default function App() {
         aria-label="Primary navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-4 h-[60px]">
+        <div className="grid grid-cols-5 h-[60px]">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -368,17 +436,24 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors cursor-pointer ${
                   isActive
                     ? 'text-teal-700 dark:text-teal-400'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
-                <Icon
-                  className="w-[22px] h-[22px]"
-                  strokeWidth={isActive ? 2.4 : 1.9}
-                />
-                <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap">
+                <div className="relative">
+                  <Icon
+                    className="w-[21px] h-[21px]"
+                    strokeWidth={isActive ? 2.4 : 1.9}
+                  />
+                  {item.badge !== undefined && (
+                    <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center font-mono tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] sm:text-[11px] font-semibold tracking-tight whitespace-nowrap">
                   {item.mobileLabel}
                 </span>
               </button>

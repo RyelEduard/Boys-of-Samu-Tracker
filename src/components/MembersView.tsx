@@ -25,9 +25,9 @@ import { QrPassModal } from './QrPassModal';
 interface MembersViewProps {
   members: Member[];
   groupName: string;
-  onAddMember: (input: { name: string; role?: string; code?: string }) => void;
+  onAddMember: (input: { name: string; role?: string }) => void;
   onBulkAddMembers: (rawText: string) => Promise<number> | number;
-  onUpdateMember: (id: string, patch: { name: string; role: string; code: string }) => void;
+  onUpdateMember: (id: string, patch: { name: string; role: string }) => void;
   onDeleteMember: (id: string) => void;
   onUpdateGroupName: (name: string) => void;
   onLoadSampleGroup: () => void;
@@ -82,7 +82,6 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
-  const [customCode, setCustomCode] = useState('');
   const [bulkText, setBulkText] = useState('');
 
   const [isZipping, setIsZipping] = useState(false);
@@ -95,7 +94,6 @@ export const MembersView: React.FC<MembersViewProps> = ({
     if (!q) return true;
     return (
       m.name.toLowerCase().includes(q) ||
-      m.code.toLowerCase().includes(q) ||
       m.role.toLowerCase().includes(q)
     );
   });
@@ -103,10 +101,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onAddMember({ name, role, code: customCode });
+    onAddMember({ name, role });
     setName('');
     setRole('');
-    setCustomCode('');
     setShowAddModal(false);
   };
 
@@ -123,7 +120,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
     setDownloadingId(member.id);
     try {
       const url = await renderPassCardPngDataUrl(member, groupName);
-      const file = `${sanitizeFilename(member.code)}-${sanitizeFilename(member.name)}-pass.png`;
+      const file = `${sanitizeFilename(member.name)}-pass.png`;
       downloadDataUrl(url, file);
     } finally {
       setDownloadingId(null);
@@ -299,9 +296,6 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
                     {member.role}
                   </p>
-                  <p className="mt-1 text-xs font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                    {member.code}
-                  </p>
                 </div>
               </div>
 
@@ -368,31 +362,17 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Role / Subgroup
-                  </label>
-                  <input
-                    type="text"
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                    placeholder="Member"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Custom Pass ID
-                  </label>
-                  <input
-                    type="text"
-                    value={customCode}
-                    onChange={(e) => setCustomCode(e.target.value)}
-                    placeholder="Auto (MEM-001)"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Role / Subgroup
+                </label>
+                <input
+                  type="text"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  placeholder="Member"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
               </div>
               <div className="flex items-center gap-3 pt-2">
                 <button

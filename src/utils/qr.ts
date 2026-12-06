@@ -149,12 +149,12 @@ export async function renderPassCardPngDataUrl(
     ctx.fillText(line, width / 2, nameStartY + idx * 54);
   });
 
-  // Member role & code metadata
+  // Member role metadata
   const metaY = nameStartY + nameLines.length * 54 + 14;
   ctx.fillStyle = '#475569';
   ctx.font = '500 30px "DM Sans", system-ui, sans-serif';
   const roleLabel = member.role.trim() || 'Member';
-  ctx.fillText(`${roleLabel}  ·  ${member.code}`, width / 2, metaY);
+  ctx.fillText(roleLabel, width / 2, metaY);
 
   // Footer divider + instruction
   ctx.strokeStyle = '#E2E8F0';
@@ -200,10 +200,15 @@ export async function downloadAllPassesZip(
   const zip = new JSZip();
   const folder = zip.folder(`${sanitizeFilename(groupName)}-qr-passes`) ?? zip;
 
+  const usedNames = new Map<string, number>();
+
   for (const member of members) {
     const dataUrl = await renderPassCardPngDataUrl(member, groupName);
     const base64 = dataUrl.split(',')[1];
-    const fileName = `${sanitizeFilename(member.code)}-${sanitizeFilename(member.name)}.png`;
+    const baseSlug = sanitizeFilename(member.name);
+    const count = (usedNames.get(baseSlug) ?? 0) + 1;
+    usedNames.set(baseSlug, count);
+    const fileName = count === 1 ? `${baseSlug}.png` : `${baseSlug}-${count}.png`;
     folder.file(fileName, base64, { base64: true });
   }
 
