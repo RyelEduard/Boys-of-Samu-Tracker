@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { formatEventLabel } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
-import { clearCachedAccessToken, getAccessToken, googleSignIn, logoutGoogle } from '../utils/googleAuth';
+import { clearCachedAccessToken, getAccessToken, googleSignIn } from '../utils/googleAuth';
 import {
   buildRosterSheetRows,
   buildSessionSheetRows,
@@ -115,15 +115,40 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     setTargetTabTitle(defaultTabForMode(initialMode));
   }, [isOpen, initialMode, defaultTabForMode]);
 
+  const onLinkSheetRef = useRef(onLinkSheet);
+  onLinkSheetRef.current = onLinkSheet;
+  const onSignedOutRef = useRef(onSignedOut);
+  onSignedOutRef.current = onSignedOut;
+  const linkedSheetInfoRef = useRef({ linkedSheetId, linkedSheetTitle });
+  linkedSheetInfoRef.current = { linkedSheetId, linkedSheetTitle };
+
   const handleApiError = useCallback((err: unknown) => {
     if (err instanceof GoogleTokenExpiredError) {
       clearCachedAccessToken();
+      onSignedOutRef.current();
       setErrorMsg('Your Google session expired. Please sign in with Google again.');
       return;
     }
-    setErrorMsg(
-      err instanceof Error ? err.message : 'Unable to reach Google Sheets right now.'
-    );
+    if (err instanceof Error) {
+      try {
+        const parsed = JSON.parse(err.message) as {
+          error?: string;
+          operationType?: string;
+          path?: string;
+        };
+        if (parsed?.error) {
+          setErrorMsg(
+            `Firestore ${parsed.operationType ?? 'operation'} on "${parsed.path ?? 'collection'}" failed: ${parsed.error}`
+          );
+          return;
+        }
+      } catch {
+        // Not a JSON Firestore error
+      }
+      setErrorMsg(err.message);
+      return;
+    }
+    setErrorMsg('Unable to reach Google Sheets right now.');
   }, []);
 
   const loadFiles = useCallback(
@@ -153,7 +178,13 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
       try {
         const meta = await getSpreadsheetMetadata(token, sheetId);
         setMetadata(meta);
-        onLinkSheet(meta.spreadsheetId, meta.title);
+        const current = linkedSheetInfoRef.current;
+        if (
+          meta.spreadsheetId !== current.linkedSheetId ||
+          meta.title !== current.linkedSheetTitle
+        ) {
+          onLinkSheetRef.current(meta.spreadsheetId, meta.title);
+        }
         if (meta.sheets.length > 0) {
           setImportTabTitle(meta.sheets[0].title);
         }
@@ -163,7 +194,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
         setLoadingMeta(false);
       }
     },
-    [handleApiError, onLinkSheet]
+    [handleApiError]
   );
 
   useEffect(() => {
@@ -237,8 +268,8 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     }
   };
 
-  const handleLogout = async () => {
-    await logoutGoogle();
+  const handleLogout = () => {
+    clearCachedAccessToken();
     setMetadata(null);
     setFiles([]);
     onSignedOut();
@@ -323,8 +354,14 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
       return;
     }
 
-    const added = await onImportMembers(lines.join('\n'));
-    setSuccessMsg(`Imported ${added} member(s) and generated their QR passes.`);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const added = await onImportMembers(lines.join('\n'));
+      setSuccessMsg(`Imported ${added} member(s) and generated their QR passes.`);
+    } catch (err) {
+      handleApiError(err);
+    }
   };
 
   const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);

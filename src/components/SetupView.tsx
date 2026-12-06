@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertCircle,
   CloudUpload,
   Download,
   FileSpreadsheet,
@@ -66,6 +67,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [importMessage, setImportMessage] = useState<string>('');
   const [signingIn, setSigningIn] = useState(false);
+  const [sheetsAuthError, setSheetsAuthError] = useState('');
   const [migratingLocal, setMigratingLocal] = useState(false);
   const [migrationMessage, setMigrationMessage] = useState('');
 
@@ -84,8 +86,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
   const handleSignInClick = async () => {
     setSigningIn(true);
+    setSheetsAuthError('');
     try {
       await onGoogleSignIn();
+    } catch (err) {
+      setSheetsAuthError(
+        err instanceof Error ? err.message : 'Google sign-in failed.'
+      );
     } finally {
       setSigningIn(false);
     }
@@ -218,6 +225,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </>
             )}
           </div>
+
+          {sheetsAuthError && (
+            <div className="rounded-xl p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{sheetsAuthError}</span>
+            </div>
+          )}
         </section>
 
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">

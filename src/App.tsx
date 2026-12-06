@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ClipboardList,
   FileSpreadsheet,
@@ -55,10 +55,35 @@ export default function App() {
     setHasGoogleToken(Boolean(res.accessToken));
   };
 
-  const handleDisconnectSheets = async () => {
+  const { updateSettings, setUser: setStoreUser } = store;
+
+  const handleLinkSheet = useCallback(
+    (linkedSheetId: string, linkedSheetTitle: string) => {
+      updateSettings({ linkedSheetId, linkedSheetTitle });
+    },
+    [updateSettings]
+  );
+
+  const handleSheetsAuthUpdated = useCallback(
+    (user: NonNullable<typeof store.user>, token: string) => {
+      setStoreUser(user);
+      setHasGoogleToken(Boolean(token));
+    },
+    [setStoreUser]
+  );
+
+  const handleDisconnectSheets = useCallback(async () => {
     clearCachedAccessToken();
     setHasGoogleToken(false);
-  };
+  }, []);
+
+  const handleSignedOutSheets = useCallback(() => {
+    setHasGoogleToken(false);
+  }, []);
+
+  const handleCloseSheetsModal = useCallback(() => {
+    setSheetsModalOpen(false);
+  }, []);
 
   const handleAdminSignOut = async () => {
     setHasGoogleToken(false);
@@ -322,18 +347,11 @@ export default function App() {
         groupName={store.settings.groupName}
         linkedSheetId={store.settings.linkedSheetId}
         linkedSheetTitle={store.settings.linkedSheetTitle}
-        onLinkSheet={(linkedSheetId, linkedSheetTitle) =>
-          store.updateSettings({ linkedSheetId, linkedSheetTitle })
-        }
+        onLinkSheet={handleLinkSheet}
         onImportMembers={store.bulkAddMembers}
-        onAuthUpdated={(user, token) => {
-          store.setUser(user);
-          setHasGoogleToken(Boolean(token));
-        }}
-        onSignedOut={() => {
-          setHasGoogleToken(false);
-        }}
-        onClose={() => setSheetsModalOpen(false)}
+        onAuthUpdated={handleSheetsAuthUpdated}
+        onSignedOut={handleSignedOutSheets}
+        onClose={handleCloseSheetsModal}
       />
 
       {/* Android Mobile Fixed Bottom Tab Bar (60px height) */}
