@@ -1,0 +1,268 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'moreno.eduard13@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAdminUser(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'approvedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'approvedByUid', 'createdAt']) &&
+        data.uid == adminId &&
+        isValidId(data.uid) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        isValidId(data.approvedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminRequest(data, requestId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'status', 'createdAt', 'updatedAt']) &&
+        data.uid == requestId &&
+        isValidId(data.uid) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll(['id', 'code', 'name', 'role', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'code', 'name', 'role', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.id == memberId &&
+        isValidId(data.id) &&
+        data.code is string &&
+        data.code.size() >= 1 &&
+        data.code.size() <= 40 &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 120 &&
+        data.role is string &&
+        data.role.size() >= 1 &&
+        data.role.size() <= 80 &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data, sessionId) {
+      return data.keys().hasAll(['id', 'name', 'date', 'eventType', 'finalized', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'date', 'eventType', 'finalized', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.id == sessionId &&
+        isValidId(data.id) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 160 &&
+        data.date is string &&
+        data.date.size() == 10 &&
+        data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.eventType in ['long-ride', 'tambike', 'custom'] &&
+        data.finalized is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data, attendanceId) {
+      return data.keys().hasAll([
+          'id', 'sessionId', 'memberId', 'memberCode', 'memberName',
+          'memberRole', 'method', 'loggedByUid', 'loggedByEmail', 'checkedInAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sessionId', 'memberId', 'memberCode', 'memberName',
+          'memberRole', 'method', 'loggedByUid', 'loggedByEmail', 'checkedInAt'
+        ]) &&
+        data.id == attendanceId &&
+        isValidId(data.id) &&
+        isValidId(data.sessionId) &&
+        isValidId(data.memberId) &&
+        attendanceId == data.sessionId + '_' + data.memberId &&
+        data.memberCode is string &&
+        data.memberCode.size() >= 1 &&
+        data.memberCode.size() <= 40 &&
+        data.memberName is string &&
+        data.memberName.size() >= 1 &&
+        data.memberName.size() <= 120 &&
+        data.memberRole is string &&
+        data.memberRole.size() >= 1 &&
+        data.memberRole.size() <= 80 &&
+        data.method in ['qr-camera', 'qr-image', 'manual'] &&
+        isValidId(data.loggedByUid) &&
+        data.loggedByEmail is string &&
+        data.loggedByEmail.size() >= 3 &&
+        data.loggedByEmail.size() <= 160 &&
+        data.checkedInAt is timestamp;
+    }
+
+    function isValidGroupSettings(data) {
+      return data.keys().hasAll(['groupName', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['groupName', 'updatedByUid', 'updatedAt']) &&
+        data.groupName is string &&
+        data.groupName.size() >= 1 &&
+        data.groupName.size() <= 120 &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (
+        (isVerified() && request.auth.uid == adminId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminUser(incoming(), adminId) &&
+        incoming().approvedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() &&
+        isValidId(adminId) &&
+        request.auth.uid != adminId;
+    }
+
+    match /adminRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        (isVerified() && request.auth.uid == requestId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(requestId) &&
+        request.auth.uid == requestId &&
+        isValidAdminRequest(incoming(), requestId) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(requestId) &&
+        isValidAdminRequest(incoming(), requestId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(requestId) && (
+        (isVerified() && request.auth.uid == requestId) ||
+        isAdmin()
+      );
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(memberId) &&
+        isValidMember(incoming(), memberId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(memberId) &&
+        isValidMember(incoming(), memberId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'role', 'updatedAt']);
+      allow delete: if isValidId(memberId) && isAdmin();
+    }
+
+    match /sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(sessionId) &&
+        isValidSession(incoming(), sessionId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(sessionId) &&
+        isValidSession(incoming(), sessionId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'date', 'eventType', 'finalized', 'updatedAt']);
+      allow delete: if isValidId(sessionId) && isAdmin();
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(attendanceId) &&
+        isValidAttendance(incoming(), attendanceId) &&
+        incoming().loggedByUid == request.auth.uid &&
+        incoming().checkedInAt == request.time &&
+        exists(/databases/$(database)/documents/sessions/$(incoming().sessionId)) &&
+        exists(/databases/$(database)/documents/members/$(incoming().memberId));
+      allow update: if false;
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidGroupSettings(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidGroupSettings(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['groupName', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}
