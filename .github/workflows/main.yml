@@ -18,10 +18,10 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Android SDK
@@ -35,7 +35,7 @@ jobs:
       - name: Wrap with Capacitor & build APK
         run: |
           npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init "AttendanceApp" "com.attendance.admin" --web-dir=dist
+          npx cap init "Boys of Samu Tracker" "com.boysofsamu.tracker" --web-dir=dist
           npx cap add android
           cd android
           chmod +x gradlew
