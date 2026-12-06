@@ -29,12 +29,12 @@ jobs:
 
       - name: Install dependencies & build Vite app
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Wrap with Capacitor & build APK
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           npx cap init "AttendanceApp" "com.attendance.admin" --web-dir=dist
           npx cap add android
           cd android
