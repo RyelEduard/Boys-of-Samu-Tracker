@@ -135,7 +135,7 @@ jobs:
               `                webView.evaluateJavascript(`,
               `                    "(function(){return window.__bosHandleBack ? Boolean(window.__bosHandleBack()) : false;})()",`,
               `                    value -> {`,
-              `                        if (\\"true\\".equals(value)) {`,
+              `                        if ("true".equals(value)) {`,
               `                            return;`,
               `                        }`,
               `                        if (webView.canGoBack()) {`,
