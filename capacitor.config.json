@@ -1,0 +1,12 @@
+{
+  "appId": "com.boysofsamu.tracker",
+  "appName": "Boys of Samu Tracker",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": "off",
+      "builtinMinimum": false,
+      "keepUrlPathAfterReload": true
+    }
+  }
+}

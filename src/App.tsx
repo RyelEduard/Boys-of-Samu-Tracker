@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminAuthScreen } from './components/AdminAuthScreen';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import {
   GoogleSheetsModal,
   type SheetsModalMode,
@@ -40,6 +41,7 @@ import {
   type MemberTambikeSummary,
   TambikeTrackerView,
 } from './components/TambikeTrackerView';
+import { useAppUpdater } from './hooks/useAppUpdater';
 import { todayIsoDate, useAttendanceStore } from './store/useAttendanceStore';
 import type { AttendanceRecord, Session } from './types/attendance';
 import {
@@ -77,6 +79,14 @@ function MapsGeocodingSync({
 function AppWorkspace() {
   const [activeTab, setActiveTab] = useState<NavTab>('members');
   const store = useAttendanceStore();
+  const {
+    updater,
+    checkForUpdates,
+    installUpdate,
+    dismissUpdate,
+    setGithubRepo,
+    revertToBuiltin,
+  } = useAppUpdater();
 
   const [hasGoogleToken, setHasGoogleToken] = useState(false);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
@@ -514,6 +524,11 @@ function AppWorkspace() {
         </div>
 
         <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 md:p-8 pb-24 md:pb-10">
+          <AppUpdateBanner
+            updater={updater}
+            onInstallUpdate={() => void installUpdate()}
+            onDismiss={dismissUpdate}
+          />
           {activeTab === 'members' && (
             <MembersView
               members={store.members}
@@ -605,6 +620,7 @@ function AppWorkspace() {
               hasLegacyLocalData={store.hasLegacyLocalData}
               settings={store.settings}
               liveLocation={store.liveLocation}
+              updater={updater}
               sessions={store.sessions}
               records={store.records}
               activeSessionId={store.activeSession.id}
@@ -617,6 +633,10 @@ function AppWorkspace() {
               onOpenGoogleSheets={openGoogleSheets}
               onUpdateSettings={store.updateSettings}
               onRefreshLocation={store.refreshCurrentLocation}
+              onCheckForUpdates={checkForUpdates}
+              onInstallUpdate={installUpdate}
+              onSetOtaGithubRepo={setGithubRepo}
+              onRevertToBuiltinBundle={revertToBuiltin}
               onSelectSession={store.setActiveSession}
               onClearSessionLogs={store.clearSessionLogs}
               onDeleteSession={store.deleteSession}

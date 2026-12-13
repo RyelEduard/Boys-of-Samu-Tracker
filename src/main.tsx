@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { initAppUpdater } from './utils/appUpdater.ts';
 import './index.css';
 
 declare global {
@@ -25,7 +25,7 @@ if (typeof window !== 'undefined') {
   };
 }
 
-registerSW({ immediate: true });
+initAppUpdater();
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

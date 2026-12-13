@@ -1,9 +1,12 @@
-name: Build Web App APK
+name: Build Web App APK & OTA Update
 
 on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -28,15 +31,20 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install dependencies & build Vite app
+        env:
+          VITE_APP_VERSION: 1.0.${{ github.run_number }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         run: |
           npm install --legacy-peer-deps
           npm run build
+          (cd dist && zip -r ../dist.zip .)
 
       - name: Wrap with Capacitor & build APK
         run: |
-          npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init "Boys of Samu Tracker" "com.boysofsamu.tracker" --web-dir=dist
+          npm install --legacy-peer-deps @capacitor/cli @capacitor/android
           npx cap add android
+          npx cap sync android
           node -e '
             const fs = require(`fs`);
             const manifestPath = `android/app/src/main/AndroidManifest.xml`;
@@ -57,6 +65,19 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+
+      - name: Publish OTA Bundle & APK Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist.zip android/app/build/outputs/apk/debug/*.apk --clobber
+          else
+            gh release create "$TAG" dist.zip android/app/build/outputs/apk/debug/*.apk \
+              --title "PassCheck $TAG" \
+              --notes "In-app OTA bundle (dist.zip) and Android APK build #${{ github.run_number }}."
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6

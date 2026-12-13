@@ -1,15 +1,19 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
+  ArrowDownCircle,
+  CheckCircle2,
   CloudUpload,
   Download,
   FileSpreadsheet,
   Link2,
+  Loader2,
   LogOut,
   MapPin,
   Moon,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -26,6 +30,7 @@ import type {
   Session,
 } from '../types/attendance';
 import { formatEventLabel } from '../store/useAttendanceStore';
+import type { AppUpdaterState } from '../utils/appUpdater';
 import { formatLocationLabel } from '../utils/location';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { SheetsModalMode } from './GoogleSheetsModal';
@@ -36,6 +41,7 @@ interface SetupViewProps {
   hasLegacyLocalData: boolean;
   settings: AppSettings;
   liveLocation: LiveLocationState;
+  updater: AppUpdaterState;
   sessions: Session[];
   records: AttendanceRecord[];
   activeSessionId: string;
@@ -48,6 +54,10 @@ interface SetupViewProps {
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onRefreshLocation: (force?: boolean) => Promise<LocationSnapshot | null>;
+  onCheckForUpdates: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
+  onSetOtaGithubRepo: (repo: string) => string;
+  onRevertToBuiltinBundle: () => Promise<void>;
   onSelectSession: (id: string) => void;
   onClearSessionLogs: (id: string) => void;
   onDeleteSession: (id: string) => void;
@@ -60,6 +70,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   hasLegacyLocalData,
   settings,
   liveLocation,
+  updater,
   sessions,
   records,
   activeSessionId,
@@ -72,6 +83,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onOpenGoogleSheets,
   onUpdateSettings,
   onRefreshLocation,
+  onCheckForUpdates,
+  onInstallUpdate,
+  onSetOtaGithubRepo,
+  onRevertToBuiltinBundle,
   onSelectSession,
   onClearSessionLogs,
   onDeleteSession,
@@ -84,6 +99,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const [sheetsAuthError, setSheetsAuthError] = useState('');
   const [migratingLocal, setMigratingLocal] = useState(false);
   const [migrationMessage, setMigrationMessage] = useState('');
+  const [repoInput, setRepoInput] = useState(updater.githubRepo);
+  const [repoSavedMsg, setRepoSavedMsg] = useState('');
+
+  useEffect(() => {
+    setRepoInput(updater.githubRepo);
+  }, [updater.githubRepo]);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -268,13 +289,143 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Android App Installation
+                App Updates &amp; Installation
               </h2>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install PassCheck on your Android home screen to launch full-screen, scan QR passes with your rear camera, and sync attendance in real time.
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                v{updater.currentVersion} ·{' '}
+                {updater.isNative ? 'Android APK (OTA enabled)' : 'Web / PWA'}
+                {updater.isNative && updater.activeBundleId !== 'builtin'
+                  ? ' · Live updated'
+                  : ''}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {updater.isNative
+                  ? 'Check for new versions and apply updates directly inside the app without downloading a new APK from GitHub.'
+                  : 'Install PassCheck to your home screen or check for the latest web update.'}
               </p>
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {updater.status === 'available' ||
+            updater.status === 'downloading' ||
+            updater.status === 'applying' ? (
+              <button
+                type="button"
+                disabled={
+                  updater.status === 'downloading' ||
+                  updater.status === 'applying'
+                }
+                onClick={() => void onInstallUpdate()}
+                className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                {updater.status === 'downloading' ||
+                updater.status === 'applying' ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <ArrowDownCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {updater.status === 'downloading'
+                    ? `Downloading ${updater.downloadPercent}%...`
+                    : updater.status === 'applying'
+                      ? 'Applying & reloading...'
+                      : `Update Now${
+                          updater.availableVersion && updater.isNative
+                            ? ` (v${updater.availableVersion})`
+                            : ''
+                        }`}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={updater.status === 'checking'}
+                onClick={() => void onCheckForUpdates()}
+                className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 shrink-0 ${
+                    updater.status === 'checking' ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>
+                  {updater.status === 'checking'
+                    ? 'Checking...'
+                    : 'Check for Updates'}
+                </span>
+              </button>
+            )}
+
+            {updater.isNative && updater.activeBundleId !== 'builtin' && (
+              <button
+                type="button"
+                onClick={() => void onRevertToBuiltinBundle()}
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Revert to Built-in</span>
+              </button>
+            )}
+          </div>
+
+          {updater.status === 'up-to-date' && !updater.errorMessage && (
+            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>You are running the latest version.</span>
+            </p>
+          )}
+
+          {updater.errorMessage && (
+            <div className="rounded-xl p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{updater.errorMessage}</span>
+            </div>
+          )}
+
+          {updater.isNative && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <label
+                htmlFor="ota-github-repo"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                GitHub Updates Repository (owner/repo)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="ota-github-repo"
+                  type="text"
+                  value={repoInput}
+                  onChange={(e) => {
+                    setRepoInput(e.target.value);
+                    setRepoSavedMsg('');
+                  }}
+                  placeholder="username/passcheck"
+                  className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const saved = onSetOtaGithubRepo(repoInput);
+                    setRepoInput(saved);
+                    setRepoSavedMsg(
+                      saved
+                        ? `Update source set to ${saved}`
+                        : 'Enter a valid owner/repo (e.g. username/repo).'
+                    );
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+              {repoSavedMsg && (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {repoSavedMsg}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="pt-1">
             <PWAInstallButton variant="card" />
