@@ -33,6 +33,7 @@ import type {
   Session,
 } from '../types/attendance';
 import { refreshAdminAuthUser } from '../utils/adminAuth';
+import { downloadBlob } from '../utils/downloads';
 import { auth, db, handleFirestoreError, OperationType } from '../utils/firebase';
 import { clearCachedAccessToken } from '../utils/googleAuth';
 import {
@@ -2021,14 +2022,7 @@ export function useAttendanceStore() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
     });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `passcheck-backup-${todayIsoDate()}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    void downloadBlob(blob, `passcheck-backup-${todayIsoDate()}.json`);
   }, [activeSession.id, allKnownSessions, members, records, settings]);
 
   const importParsedStateToCloud = useCallback(
@@ -2240,17 +2234,10 @@ export function useAttendanceStore() {
 
       const csv = rows.map((row) => row.map(escapeCsv).join(',')).join('\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
       const slug = (session?.name || 'attendance')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-');
-      link.download = `${slug}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      void downloadBlob(blob, `${slug}.csv`);
     },
     [displaySessions, members, records]
   );

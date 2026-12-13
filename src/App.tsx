@@ -29,6 +29,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScannerView } from './components/ScannerView';
 import { SetupView } from './components/SetupView';
+import { StartupPermissionsScreen } from './components/StartupPermissionsScreen';
 import {
   TambikeMapModal,
   type MapPinPoint,
@@ -47,6 +48,10 @@ import {
   clearCachedAccessToken,
   googleSignIn,
 } from './utils/googleAuth';
+import {
+  hasCompletedPermissionsOnboarding,
+  setPermissionsOnboardingDone,
+} from './utils/permissions';
 
 type NavTab = 'scan' | 'members' | 'logs' | 'tambikes' | 'setup';
 
@@ -77,7 +82,11 @@ function MapsGeocodingSync({
   return null;
 }
 
-function AppWorkspace() {
+function AppWorkspace({
+  onOpenPermissionsSetup,
+}: {
+  onOpenPermissionsSetup: () => void;
+}) {
   const [activeTab, setActiveTab] = useState<NavTab>('members');
   const store = useAttendanceStore();
   const {
@@ -708,6 +717,7 @@ function AppWorkspace() {
               onDeleteSession={store.deleteSession}
               onExportBackup={store.exportBackupJson}
               onImportBackup={store.importBackupJson}
+              onOpenPermissionsSetup={onOpenPermissionsSetup}
             />
           )}
         </main>
@@ -795,8 +805,27 @@ function AppWorkspace() {
 }
 
 export default function App() {
+  const [permissionsReady, setPermissionsReady] = useState<boolean>(() =>
+    hasCompletedPermissionsOnboarding()
+  );
+
+  const handleCompletePermissions = useCallback(() => {
+    setPermissionsOnboardingDone(true);
+    setPermissionsReady(true);
+  }, []);
+
+  const handleOpenPermissionsSetup = useCallback(() => {
+    setPermissionsReady(false);
+  }, []);
+
+  if (!permissionsReady) {
+    return <StartupPermissionsScreen onContinue={handleCompletePermissions} />;
+  }
+
   if (!GOOGLE_MAPS_API_KEY) {
-    return <AppWorkspace />;
+    return (
+      <AppWorkspace onOpenPermissionsSetup={handleOpenPermissionsSetup} />
+    );
   }
 
   return (
@@ -804,7 +833,7 @@ export default function App() {
       apiKey={GOOGLE_MAPS_API_KEY}
       libraries={['marker', 'geocoding']}
     >
-      <AppWorkspace />
+      <AppWorkspace onOpenPermissionsSetup={handleOpenPermissionsSetup} />
     </APIProvider>
   );
 }

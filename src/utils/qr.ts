@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import jsQR from 'jsqr';
 import QRCode from 'qrcode';
 import type { Member } from '../types/attendance';
+import { downloadBlob, downloadDataUrl as saveDataUrlFile } from './downloads';
 
 const BOS_LOGO_URL = '/assets/aistudio/received_2287619761786372_cf68ca57.jpeg';
 let cachedLogoPromise: Promise<HTMLImageElement | null> | null = null;
@@ -516,12 +517,7 @@ export function sanitizeFilename(value: string): string {
 }
 
 export function downloadDataUrl(dataUrl: string, filename: string): void {
-  const link = document.createElement('a');
-  link.href = dataUrl;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  saveDataUrlFile(dataUrl, filename);
 }
 
 export async function dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
@@ -550,14 +546,10 @@ export async function downloadAllPassesZip(
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${sanitizeFilename(groupName || 'boys-of-samu')}-qr-passes.zip`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await downloadBlob(
+    blob,
+    `${sanitizeFilename(groupName || 'boys-of-samu')}-qr-passes.zip`
+  );
 }
 
 interface BarcodeDetectorLike {

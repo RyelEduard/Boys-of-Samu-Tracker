@@ -77,6 +77,7 @@ interface SetupViewProps {
   onDeleteSession: (id: string) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => Promise<boolean> | boolean;
+  onOpenPermissionsSetup: () => void;
 }
 
 export const SetupView: React.FC<SetupViewProps> = ({
@@ -109,6 +110,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onDeleteSession,
   onExportBackup,
   onImportBackup,
+  onOpenPermissionsSetup,
 }) => {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [importMessage, setImportMessage] = useState<string>('');
@@ -554,6 +556,27 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                 <span>Revert to Built-in</span>
               </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenPermissionsSetup}
+              className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Device Permissions</span>
+            </button>
+
+            {updater.githubRepo && (
+              <a
+                href={`https://github.com/${updater.githubRepo}/releases`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Download Releases</span>
+              </a>
             )}
           </div>
 
