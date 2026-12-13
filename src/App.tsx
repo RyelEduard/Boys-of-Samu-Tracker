@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import {
   ClipboardList,
   Coffee,
@@ -332,6 +333,16 @@ function AppWorkspace({
   );
 
   useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const useDarkBar = isScanOnlyMode || store.settings.theme === 'dark';
+    void SystemBars.setStyle({
+      style: useDarkBar ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+    }).catch(() => {
+      // Ignore on unsupported older native shells
+    });
+  }, [isScanOnlyMode, store.settings.theme]);
+
+  useEffect(() => {
     setFallbackBackHandler(() => {
       if (!isAuthenticatedWorkspace) return false;
       if (store.settings.manualScanOnlyMode) {
@@ -501,95 +512,99 @@ function AppWorkspace({
 
       {/* Scan-Only Mode Dedicated Top Bar */}
       {isScanOnlyMode ? (
-        <header className="sticky top-0 z-30 pt-safe bg-slate-950 text-white border-b border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
-              <img
-                src={BOS_LOGO_URL}
-                alt="Boys of Samu"
-                className="w-full h-full object-contain"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-extrabold tracking-tight truncate">
-                  Scan-Only Mode
-                </span>
-                {!store.isOnline && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold shrink-0">
-                    <WifiOff className="w-3 h-3" />
-                    <span>No Mobile Data</span>
-                  </span>
-                )}
+        <header className="sticky top-0 z-30 pt-safe bg-slate-950 text-white border-b border-slate-800">
+          <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+                <img
+                  src={BOS_LOGO_URL}
+                  alt="Boys of Samu"
+                  className="w-full h-full object-contain"
+                />
               </div>
-              <p className="text-[11px] text-slate-400 truncate">
-                {!store.isOnline
-                  ? `Offline roster ready (${store.members.length} members)${
-                      store.pendingScans.length > 0
-                        ? ` · ${store.pendingScans.length} queued`
-                        : ''
-                    }`
-                  : store.pendingScans.length > 0
-                    ? `${store.pendingScans.length} scan(s) queued for sync`
-                    : 'Focused QR scanner active'}
-              </p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm sm:text-base font-extrabold tracking-tight truncate">
+                    Scan-Only Mode
+                  </span>
+                  {!store.isOnline && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold shrink-0">
+                      <WifiOff className="w-3 h-3" />
+                      <span>No Mobile Data</span>
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {!store.isOnline
+                    ? `Offline roster ready (${store.members.length} members)${
+                        store.pendingScans.length > 0
+                          ? ` · ${store.pendingScans.length} queued`
+                          : ''
+                      }`
+                    : store.pendingScans.length > 0
+                      ? `${store.pendingScans.length} scan(s) queued for sync`
+                      : 'Focused QR scanner active'}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {store.isOnline && store.pendingScans.length > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              {store.isOnline && store.pendingScans.length > 0 && (
+                <button
+                  type="button"
+                  disabled={store.isFlushingQueue}
+                  onClick={() => void store.flushPendingScans()}
+                  className="min-h-[38px] px-3 rounded-xl bg-teal-700 hover:bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  {store.isFlushingQueue ? 'Syncing...' : `Sync (${store.pendingScans.length})`}
+                </button>
+              )}
               <button
                 type="button"
-                disabled={store.isFlushingQueue}
-                onClick={() => void store.flushPendingScans()}
-                className="min-h-[38px] px-3 rounded-xl bg-teal-700 hover:bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                onClick={handleToggleScanOnlyMode}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
-                {store.isFlushingQueue ? 'Syncing...' : `Sync (${store.pendingScans.length})`}
+                {store.settings.manualScanOnlyMode ? 'Exit Scan-Only' : 'Full App'}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handleToggleScanOnlyMode}
-              className="min-h-[38px] px-3 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              {store.settings.manualScanOnlyMode ? 'Exit Scan-Only' : 'Full App'}
-            </button>
+            </div>
           </div>
         </header>
       ) : (
-        /* Mobile Compact Top App Bar (52px height) */
-        <header className="md:hidden sticky top-0 z-30 h-[52px] pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
-              <img
-                src={BOS_LOGO_URL}
-                alt="Boys of Samu"
-                className="w-full h-full object-contain"
-              />
+        /* Mobile Compact Top App Bar (52px toolbar below status bar safe area) */
+        <header className="md:hidden sticky top-0 z-30 pt-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+          <div className="h-[52px] px-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+                <img
+                  src={BOS_LOGO_URL}
+                  alt="Boys of Samu"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+                {pageTitles[activeTab]}
+              </span>
             </div>
-            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
-              {pageTitles[activeTab]}
-            </span>
-          </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <PWAInstallButton variant="compact" />
-            <button
-              type="button"
-              onClick={() =>
-                store.updateSettings({
-                  theme: store.settings.theme === 'dark' ? 'light' : 'dark',
-                })
-              }
-              aria-label="Toggle dark mode"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {store.settings.theme === 'dark' ? (
-                <Sun className="w-4 h-4" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <PWAInstallButton variant="compact" />
+              <button
+                type="button"
+                onClick={() =>
+                  store.updateSettings({
+                    theme: store.settings.theme === 'dark' ? 'light' : 'dark',
+                  })
+                }
+                aria-label="Toggle dark mode"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {store.settings.theme === 'dark' ? (
+                  <Sun className="w-4 h-4" />
+                ) : (
+                  <Moon className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           </div>
         </header>
       )}
@@ -602,7 +617,8 @@ function AppWorkspace({
       >
         {/* Desktop Top Title Bar */}
         {!isScanOnlyMode && (
-          <div className="hidden md:flex h-16 px-8 items-center justify-between gap-8 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
+          <div className="hidden md:block sticky top-0 z-20 pt-safe bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+            <div className="h-16 px-8 flex items-center justify-between gap-8">
             <h1 className="text-xl font-bold text-slate-900 dark:text-white truncate">
               {pageTitles[activeTab]}
             </h1>
@@ -655,6 +671,7 @@ function AppWorkspace({
                   <span>Open Scanner</span>
                 </button>
               )}
+            </div>
             </div>
           </div>
         )}

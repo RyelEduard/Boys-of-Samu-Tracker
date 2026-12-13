@@ -22,7 +22,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({
       <div
         role="status"
         aria-live="polite"
-        className="fixed top-14 right-3 sm:top-4 sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white shadow-md"
+        className="fixed top-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+3.75rem)] right-3 sm:top-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem)] sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white shadow-md"
       >
         <WifiOff className="w-3.5 h-3.5 shrink-0" />
         <span className="whitespace-nowrap">
@@ -38,7 +38,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-14 right-3 sm:top-4 sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-md"
+      className="fixed top-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+3.75rem)] right-3 sm:top-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem)] sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-md"
     >
       <CloudUpload className="w-3.5 h-3.5 shrink-0" />
       <span className="font-mono tabular-nums whitespace-nowrap">

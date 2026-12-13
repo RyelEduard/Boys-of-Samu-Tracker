@@ -45,7 +45,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
 
   if (!authReady || (user && accessStatus === 'checking')) {
     return (
-      <div className="min-h-screen bg-[#0B0D10] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#0B0D10] flex items-center justify-center px-4 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+1rem)]">
         <div className="text-center space-y-4">
           <div className="w-36 h-20 rounded-2xl overflow-hidden bg-black border border-slate-800 mx-auto shadow-lg flex items-center justify-center p-1.5">
             <img
@@ -64,7 +64,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
 
   if (user && accessStatus === 'unauthorized') {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 flex items-center justify-center px-4 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+1rem)]">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-sm">
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
@@ -193,7 +193,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 flex items-center justify-center px-4 pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem)] pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+1rem)]">
       <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-sm">
         <div className="flex items-center gap-3.5">
           <div className="w-16 h-11 rounded-xl overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-1">
