@@ -66,7 +66,16 @@ export const MemberHistoryModal: React.FC<MemberHistoryModalProps> = ({
     const memberRecords = records.filter((r) => r.memberId === member.id);
 
     const attendedSessionIds = new Set(memberRecords.map((r) => r.sessionId));
-    const totalSessionsCount = sessions.length;
+    const isTambikeExempt = Boolean(member.tambikeExempt);
+    const exemptedTambikeCount = isTambikeExempt
+      ? sessions.filter(
+          (s) => s.eventType === 'tambike' && !attendedSessionIds.has(s.id)
+        ).length
+      : 0;
+    const totalSessionsCount = Math.max(
+      0,
+      sessions.length - exemptedTambikeCount
+    );
     const attendedSessionsCount = sessions.filter((s) =>
       attendedSessionIds.has(s.id)
     ).length;
@@ -109,6 +118,7 @@ export const MemberHistoryModal: React.FC<MemberHistoryModalProps> = ({
     return {
       totalAttended: attendedSessionsCount,
       totalSessionsCount,
+      exemptedTambikeCount,
       attendanceRate,
       tambikeCount,
       longRideCount,
@@ -181,6 +191,9 @@ export const MemberHistoryModal: React.FC<MemberHistoryModalProps> = ({
               </p>
               <p className="text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums">
                 {historyData.totalAttended}/{historyData.totalSessionsCount} events
+                {historyData.exemptedTambikeCount > 0
+                  ? ` · ${historyData.exemptedTambikeCount} exempt`
+                  : ''}
               </p>
             </div>
 

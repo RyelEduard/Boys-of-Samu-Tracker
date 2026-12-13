@@ -55,6 +55,7 @@ import {
   normalizeMemberRole,
   sortMembersByHierarchy,
 } from '../utils/roles';
+import { getMemberSessionStatus } from '../utils/sessionStats';
 
 const LEGACY_STORAGE_KEY = 'passcheck_attendance_v1';
 const DEVICE_PREFS_KEY = 'passcheck_device_prefs_v1';
@@ -2382,14 +2383,27 @@ export function useAttendanceStore() {
         ],
         ...members.map((m) => {
           const rec = recordByMember.get(m.id);
+          const status = getMemberSessionStatus(
+            m,
+            Boolean(rec),
+            session?.eventType
+          );
           const recLocation = rec
             ? formatLocationLabel(rec) || sessionLocationFallback
             : '';
           return [
             m.name,
             m.role,
-            rec ? 'Present' : 'Absent',
-            rec ? new Date(rec.checkedInAt).toLocaleString() : '',
+            status === 'present'
+              ? 'Present'
+              : status === 'exempt'
+                ? 'Exempt'
+                : 'Absent',
+            rec
+              ? new Date(rec.checkedInAt).toLocaleString()
+              : status === 'exempt'
+                ? m.tambikeExemptReason || 'Exempt'
+                : '',
             rec ? rec.method : '',
             recLocation,
             rec?.loggedByEmail ?? '',

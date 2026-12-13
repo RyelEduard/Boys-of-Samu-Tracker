@@ -2,6 +2,7 @@ import type { MemberTambikeSummary } from '../components/TambikeTrackerView';
 import { formatEventLabel } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
 import { formatLocationLabel } from './location';
+import { getMemberSessionStatus } from './sessionStats';
 
 export class GoogleTokenExpiredError extends Error {
   constructor(message = 'Your Google session expired. Please sign in again.') {
@@ -289,14 +290,27 @@ export function buildSessionSheetRows(
     ],
     ...members.map((m) => {
       const rec = recordByMember.get(m.id);
+      const status = getMemberSessionStatus(
+        m,
+        Boolean(rec),
+        session.eventType
+      );
       const recLocation = rec
         ? formatLocationLabel(rec) || sessionLocationFallback
         : '';
       return [
         m.name,
         m.role,
-        rec ? 'Present' : 'Absent',
-        rec ? new Date(rec.checkedInAt).toLocaleString() : 'Not scanned',
+        status === 'present'
+          ? 'Present'
+          : status === 'exempt'
+            ? 'Exempt'
+            : 'Absent',
+        rec
+          ? new Date(rec.checkedInAt).toLocaleString()
+          : status === 'exempt'
+            ? m.tambikeExemptReason || 'Exempt'
+            : 'Not scanned',
         rec ? rec.method : '',
         recLocation,
         formatEventLabel(session.eventType),

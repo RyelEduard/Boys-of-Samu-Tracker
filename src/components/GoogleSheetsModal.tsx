@@ -46,6 +46,7 @@ import {
   type DriveSpreadsheetItem,
   type SpreadsheetMetadata,
 } from '../utils/googleSheets';
+import { computeSessionAttendanceSummary } from '../utils/sessionStats';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { MemberTambikeSummary } from './TambikeTrackerView';
 
@@ -726,9 +727,8 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     }
   };
 
-  const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);
-  const presentCount = sessionRecords.length;
-  const absentCount = Math.max(0, members.length - presentCount);
+  const { presentCount, absentCount, exemptCount } =
+    computeSessionAttendanceSummary(members, activeSession, records);
   const tambikeFlaggedCount = tambikeSummaries.filter((s) => s.isFlagged).length;
   const tambikeExemptCount = tambikeSummaries.filter((s) => s.isExempt).length;
   const targetRowCount =
@@ -855,6 +855,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                       </p>
                       <p className="font-mono tabular-nums">
                         {members.length} total rows · {presentCount} Present · {absentCount} Absent
+                        {exemptCount > 0 ? ` · ${exemptCount} Exempt` : ''}
                       </p>
                     </>
                   ) : mode === 'sync-tambike-monthly' ? (

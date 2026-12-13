@@ -48,6 +48,7 @@ import {
   getAspirantTambikeCount,
   isAspirantRole,
 } from '../utils/roles';
+import { computeSessionAttendanceSummary } from '../utils/sessionStats';
 
 interface ScannerViewProps {
   members: Member[];
@@ -242,8 +243,12 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   }, []);
 
   const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);
-  const presentMemberIds = new Set(sessionRecords.map((r) => r.memberId));
-  const absentCount = Math.max(0, members.length - presentMemberIds.size);
+  const {
+    presentMemberIds,
+    presentCount,
+    absentCount,
+    exemptCount,
+  } = computeSessionAttendanceSummary(members, activeSession, records);
   const currentLocationLabel = formatLocationLabel(liveLocation);
   const currentAccuracyLabel = formatAccuracyMeters(liveLocation.accuracy);
 
@@ -666,7 +671,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             <div>
               <p className="text-xs text-slate-500 dark:text-slate-400">Present</p>
               <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
-                {presentMemberIds.size}
+                {presentCount}
               </p>
             </div>
             <div>
@@ -675,6 +680,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 {absentCount}
               </p>
             </div>
+            {exemptCount > 0 && (
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Exempt</p>
+                <p className="text-xl font-bold text-teal-700 dark:text-teal-400 font-mono tabular-nums">
+                  {exemptCount}
+                </p>
+              </div>
+            )}
             <div className="flex items-center gap-2 shrink-0">
               {!isScanOnlyMode && (
                 <button
@@ -728,7 +741,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               );
             })()}
             <span className="font-mono tabular-nums ml-1">
-              {presentMemberIds.size} present · {absentCount} absent
+              {presentCount} present · {absentCount} absent
+              {exemptCount > 0 ? ` · ${exemptCount} exempt` : ''}
             </span>
           </div>
 

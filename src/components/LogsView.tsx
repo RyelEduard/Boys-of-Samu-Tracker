@@ -9,6 +9,7 @@ import {
   MapPin,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   UserX,
 } from 'lucide-react';
@@ -21,6 +22,10 @@ import {
   getAspirantTambikeCount,
   isAspirantRole,
 } from '../utils/roles';
+import {
+  computeSessionAttendanceSummary,
+  getMemberSessionStatus,
+} from '../utils/sessionStats';
 import type { SheetsModalMode } from './GoogleSheetsModal';
 
 interface LogsViewProps {
@@ -52,7 +57,9 @@ export const LogsView: React.FC<LogsViewProps> = ({
   onOpenGoogleSheets,
   onOpenSessionMap,
 }) => {
-  const [filter, setFilter] = useState<'all' | 'present' | 'absent'>('all');
+  const [filter, setFilter] = useState<'all' | 'present' | 'absent' | 'exempt'>(
+    'all'
+  );
   const [search, setSearch] = useState('');
   const [showNewSession, setShowNewSession] = useState(false);
   const [newSessionName, setNewSessionName] = useState('');
@@ -72,10 +79,14 @@ export const LogsView: React.FC<LogsViewProps> = ({
     );
   }
 
-  const presentCount = members.filter((m) => recordByMemberId.has(m.id)).length;
-  const absentCount = Math.max(0, members.length - presentCount);
-  const ratePct =
-    members.length > 0 ? Math.round((presentCount / members.length) * 100) : 0;
+  const {
+    presentCount,
+    presentExemptCount,
+    absentCount,
+    exemptCount,
+    countedPoolSize,
+    ratePct,
+  } = computeSessionAttendanceSummary(members, activeSession, records);
 
   const firstLocatedRecord = sessionRecords.find(
     (r) => typeof r.latitude === 'number' && typeof r.longitude === 'number'
@@ -90,10 +101,16 @@ export const LogsView: React.FC<LogsViewProps> = ({
   const circumference = 2 * Math.PI * 22;
   const dashOffset = circumference - (ratePct / 100) * circumference;
 
+  const effectiveFilter =
+    filter === 'exempt' && exemptCount === 0 ? 'all' : filter;
+
   const filteredMembers = members.filter((m) => {
-    const isPresent = recordByMemberId.has(m.id);
-    if (filter === 'present' && !isPresent) return false;
-    if (filter === 'absent' && isPresent) return false;
+    const status = getMemberSessionStatus(
+      m,
+      recordByMemberId.has(m.id),
+      activeSession.eventType
+    );
+    if (effectiveFilter !== 'all' && status !== effectiveFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -223,7 +240,10 @@ export const LogsView: React.FC<LogsViewProps> = ({
 
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <p>
-            Showing <span className="font-semibold text-slate-700 dark:text-slate-200">{activeSession.name}</span> · {formatEventLabel(activeSession.eventType)} · Every roster member not scanned is automatically marked Absent below.
+            Showing <span className="font-semibold text-slate-700 dark:text-slate-200">{activeSession.name}</span> · {formatEventLabel(activeSession.eventType)} ·{' '}
+            {activeSession.eventType === 'tambike' && exemptCount > 0
+              ? 'Unscanned exempt members are marked Exempt and excluded from Show Rate % unless checked in.'
+              : 'Every roster member not scanned is automatically marked Absent below.'}
           </p>
           {sessionLocationLabel && (
             hasSessionMapCoords ? (
@@ -283,6 +303,11 @@ export const LogsView: React.FC<LogsViewProps> = ({
           <p className="mt-1 text-2xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
             {presentCount}
           </p>
+          {presentExemptCount > 0 && (
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              incl. {presentExemptCount} exempt
+            </p>
+          )}
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
@@ -290,6 +315,11 @@ export const LogsView: React.FC<LogsViewProps> = ({
           <p className="mt-1 text-2xl font-bold text-rose-700 dark:text-rose-400 font-mono tabular-nums">
             {absentCount}
           </p>
+          {exemptCount > 0 && (
+            <p className="mt-0.5 text-[11px] text-teal-700 dark:text-teal-400 font-mono tabular-nums">
+              {exemptCount} exempt
+            </p>
+          )}
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-2">
@@ -298,6 +328,11 @@ export const LogsView: React.FC<LogsViewProps> = ({
             <p className="mt-1 text-2xl font-bold text-teal-700 dark:text-teal-400 font-mono tabular-nums">
               {ratePct}%
             </p>
+            {exemptCount > 0 && (
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                {presentCount}/{countedPoolSize} expected
+              </p>
+            )}
           </div>
           <svg className="w-12 h-12 -rotate-90 hidden sm:block shrink-0" viewBox="0 0 56 56">
             <circle
@@ -329,12 +364,15 @@ export const LogsView: React.FC<LogsViewProps> = ({
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {/* Interactive Segmented Filter */}
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start">
             {(
               [
                 { id: 'all', label: `All (${members.length})` },
                 { id: 'present', label: `Present (${presentCount})` },
                 { id: 'absent', label: `Absent (${absentCount})` },
+                ...(exemptCount > 0
+                  ? [{ id: 'exempt' as const, label: `Exempt (${exemptCount})` }]
+                  : []),
               ] as const
             ).map((tab) => (
               <button
@@ -342,7 +380,7 @@ export const LogsView: React.FC<LogsViewProps> = ({
                 type="button"
                 onClick={() => setFilter(tab.id)}
                 className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  filter === tab.id
+                  effectiveFilter === tab.id
                     ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
@@ -376,6 +414,11 @@ export const LogsView: React.FC<LogsViewProps> = ({
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {filteredMembers.map((member) => {
               const rec = recordByMemberId.get(member.id);
+              const memberStatus = getMemberSessionStatus(
+                member,
+                Boolean(rec),
+                activeSession.eventType
+              );
               const recLocation = rec ? formatLocationLabel(rec) : '';
               const hasRecCoords = Boolean(
                 rec &&
@@ -393,6 +436,14 @@ export const LogsView: React.FC<LogsViewProps> = ({
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {member.role}
+                      {activeSession.eventType === 'tambike' &&
+                        member.tambikeExempt &&
+                        rec && (
+                          <span className="text-teal-700 dark:text-teal-400">
+                            {' '}
+                            · Exempt (counted)
+                          </span>
+                        )}
                       {isAspirantRole(member.role) && (
                         <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
                           {' '}
@@ -461,6 +512,25 @@ export const LogsView: React.FC<LogsViewProps> = ({
                         className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : memberStatus === 'exempt' ? (
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="text-right max-w-[140px] sm:max-w-[200px]">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>Exempt</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {member.tambikeExemptReason || 'Excluded from rate'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onMarkManualPresent(member, activeSession.id)}
+                        className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        Mark Present
                       </button>
                     </div>
                   ) : (
