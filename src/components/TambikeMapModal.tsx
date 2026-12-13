@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdvancedMarker,
   APILoadingStatus,
   Map as GoogleMap,
   Pin,
   useApiLoadingStatus,
+  useMap,
 } from '@vis.gl/react-google-maps';
 import { ExternalLink, MapPin, Navigation, X } from 'lucide-react';
 import {
@@ -24,24 +25,68 @@ export interface MapPinPoint {
 }
 
 interface InteractiveGoogleMapProps {
-  primaryPoint: MapPinPoint;
-  uniqueExtras: MapPinPoint[];
+  selectedPoint: MapPinPoint;
+  allPoints: MapPinPoint[];
+  fitAllOnMount: boolean;
   resolvedAddress: string;
   onAddressResolved: (addr: string) => void;
+  onSelectPoint: (pt: MapPinPoint) => void;
 }
 
+const MapBoundsController: React.FC<{
+  selectedPoint: MapPinPoint;
+  allPoints: MapPinPoint[];
+  fitAllOnMount: boolean;
+}> = ({ selectedPoint, allPoints, fitAllOnMount }) => {
+  const map = useMap();
+  const hasFittedRef = useRef(false);
+
+  useEffect(() => {
+    hasFittedRef.current = false;
+  }, [allPoints.length, fitAllOnMount]);
+
+  useEffect(() => {
+    if (!map) return;
+
+    if (
+      fitAllOnMount &&
+      !hasFittedRef.current &&
+      allPoints.length > 1 &&
+      typeof google !== 'undefined' &&
+      google.maps?.LatLngBounds
+    ) {
+      hasFittedRef.current = true;
+      const bounds = new google.maps.LatLngBounds();
+      allPoints.forEach((pt) => {
+        bounds.extend({ lat: pt.latitude, lng: pt.longitude });
+      });
+      map.fitBounds(bounds, 48);
+      return;
+    }
+
+    map.panTo({ lat: selectedPoint.latitude, lng: selectedPoint.longitude });
+    if (allPoints.length <= 1) {
+      map.setZoom(16);
+    }
+  }, [allPoints, fitAllOnMount, map, selectedPoint.id, selectedPoint.latitude, selectedPoint.longitude]);
+
+  return null;
+};
+
 const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
-  primaryPoint,
-  uniqueExtras,
+  selectedPoint,
+  allPoints,
+  fitAllOnMount,
   resolvedAddress,
   onAddressResolved,
+  onSelectPoint,
 }) => {
   const apiStatus = useApiLoadingStatus();
   const lastGeocodedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (primaryPoint.locationName && primaryPoint.locationName.trim()) {
-      onAddressResolved(primaryPoint.locationName.trim());
+    if (selectedPoint.locationName && selectedPoint.locationName.trim()) {
+      onAddressResolved(selectedPoint.locationName.trim());
       return;
     }
 
@@ -49,12 +94,12 @@ const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
       return;
     }
 
-    const coordKey = `${primaryPoint.latitude.toFixed(4)},${primaryPoint.longitude.toFixed(4)}`;
+    const coordKey = `${selectedPoint.latitude.toFixed(4)},${selectedPoint.longitude.toFixed(4)}`;
     if (lastGeocodedKeyRef.current === coordKey) return;
     lastGeocodedKeyRef.current = coordKey;
 
     let cancelled = false;
-    reverseGeocodeCoordinates(primaryPoint.latitude, primaryPoint.longitude).then(
+    reverseGeocodeCoordinates(selectedPoint.latitude, selectedPoint.longitude).then(
       (label) => {
         if (!cancelled && label) {
           onAddressResolved(label);
@@ -68,9 +113,9 @@ const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
   }, [
     apiStatus,
     onAddressResolved,
-    primaryPoint.latitude,
-    primaryPoint.locationName,
-    primaryPoint.longitude,
+    selectedPoint.latitude,
+    selectedPoint.locationName,
+    selectedPoint.longitude,
   ]);
 
   const mapUnavailable =
@@ -86,7 +131,7 @@ const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
           Interactive map unavailable right now
         </p>
         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-          {formatCoordinates(primaryPoint.latitude, primaryPoint.longitude)}
+          {formatCoordinates(selectedPoint.latitude, selectedPoint.longitude)}
         </p>
       </div>
     );
@@ -95,14 +140,10 @@ const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
   return (
     <GoogleMap
       defaultCenter={{
-        lat: primaryPoint.latitude,
-        lng: primaryPoint.longitude,
+        lat: selectedPoint.latitude,
+        lng: selectedPoint.longitude,
       }}
-      center={{
-        lat: primaryPoint.latitude,
-        lng: primaryPoint.longitude,
-      }}
-      defaultZoom={16}
+      defaultZoom={15}
       mapId="DEMO_MAP_ID"
       gestureHandling="greedy"
       disableDefaultUI={false}
@@ -110,34 +151,30 @@ const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
       internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
       className="w-full h-full"
     >
-      <AdvancedMarker
-        position={{
-          lat: primaryPoint.latitude,
-          lng: primaryPoint.longitude,
-        }}
-        title={resolvedAddress || primaryPoint.title}
-      >
-        <Pin
-          background="#0F766E"
-          borderColor="#115E59"
-          glyphColor="#FFFFFF"
-        />
-      </AdvancedMarker>
+      <MapBoundsController
+        selectedPoint={selectedPoint}
+        allPoints={allPoints}
+        fitAllOnMount={fitAllOnMount}
+      />
 
-      {uniqueExtras.map((pt) => (
-        <AdvancedMarker
-          key={pt.id}
-          position={{ lat: pt.latitude, lng: pt.longitude }}
-          title={pt.title}
-        >
-          <Pin
-            background="#0284C7"
-            borderColor="#0369A1"
-            glyphColor="#FFFFFF"
-            scale={0.85}
-          />
-        </AdvancedMarker>
-      ))}
+      {allPoints.map((pt) => {
+        const isSelected = pt.id === selectedPoint.id;
+        return (
+          <AdvancedMarker
+            key={pt.id}
+            position={{ lat: pt.latitude, lng: pt.longitude }}
+            title={isSelected ? resolvedAddress || pt.title : pt.title}
+            onClick={() => onSelectPoint(pt)}
+          >
+            <Pin
+              background={isSelected ? '#C8102E' : '#0F766E'}
+              borderColor={isSelected ? '#991B1B' : '#115E59'}
+              glyphColor="#FFFFFF"
+              scale={isSelected ? 1.05 : 0.85}
+            />
+          </AdvancedMarker>
+        );
+      })}
     </GoogleMap>
   );
 };
@@ -161,29 +198,41 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
   hasMapsApiKey,
   onClose,
 }) => {
+  const [selectedPoint, setSelectedPoint] = useState<MapPinPoint | null>(primaryPoint);
   const [resolvedAddress, setResolvedAddress] = useState<string>('');
 
+  const allPoints = useMemo(() => {
+    if (!primaryPoint) return [];
+    const seen = new Map<string, MapPinPoint>();
+    seen.set(primaryPoint.id, primaryPoint);
+    for (const pt of extraPoints) {
+      if (!seen.has(pt.id)) {
+        seen.set(pt.id, pt);
+      }
+    }
+    return Array.from(seen.values());
+  }, [extraPoints, primaryPoint]);
+
   useEffect(() => {
+    setSelectedPoint(primaryPoint);
     setResolvedAddress(primaryPoint?.locationName?.trim() || '');
   }, [primaryPoint]);
 
-  if (!isOpen || !primaryPoint) return null;
+  if (!isOpen || !primaryPoint || !selectedPoint) return null;
 
   const coordText = formatCoordinates(
-    primaryPoint.latitude,
-    primaryPoint.longitude
+    selectedPoint.latitude,
+    selectedPoint.longitude
   );
-  const accuracyText = formatAccuracyMeters(primaryPoint.accuracy);
+  const accuracyText = formatAccuracyMeters(selectedPoint.accuracy);
   const mapsExternalUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    `${primaryPoint.latitude},${primaryPoint.longitude}`
+    `${selectedPoint.latitude},${selectedPoint.longitude}`
   )}`;
 
-  const uniqueExtras = extraPoints.filter(
-    (pt) =>
-      pt.id !== primaryPoint.id &&
-      (Math.abs(pt.latitude - primaryPoint.latitude) > 0.0001 ||
-        Math.abs(pt.longitude - primaryPoint.longitude) > 0.0001)
-  );
+  const handleSelectPoint = (pt: MapPinPoint) => {
+    setSelectedPoint(pt);
+    setResolvedAddress(pt.locationName?.trim() || '');
+  };
 
   return (
     <div
@@ -194,7 +243,7 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="tambike-map-modal-title"
-        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 sm:hidden" />
@@ -223,18 +272,19 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
               <MapPin className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                {resolvedAddress || primaryPoint.locationName || 'Pinned GPS Spot'}
+              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                {resolvedAddress || selectedPoint.locationName || selectedPoint.title}
               </p>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                 {coordText}
                 {accuracyText ? ` · ${accuracyText}` : ''}
+                {selectedPoint.subtitle ? ` · ${selectedPoint.subtitle}` : ''}
               </p>
             </div>
           </div>
@@ -252,18 +302,60 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
               </div>
             ) : (
               <InteractiveGoogleMap
-                primaryPoint={primaryPoint}
-                uniqueExtras={uniqueExtras}
+                selectedPoint={selectedPoint}
+                allPoints={allPoints}
+                fitAllOnMount={allPoints.length > 1}
                 resolvedAddress={resolvedAddress}
                 onAddressResolved={setResolvedAddress}
+                onSelectPoint={handleSelectPoint}
               />
             )}
           </div>
 
+          {allPoints.length > 1 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Recorded Spots ({allPoints.length})
+              </p>
+              <ul className="max-h-36 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+                {allPoints.map((pt) => {
+                  const active = pt.id === selectedPoint.id;
+                  return (
+                    <li key={pt.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectPoint(pt)}
+                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-teal-50/80 dark:bg-teal-950/40'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {pt.locationName || pt.title}
+                          </p>
+                          {pt.subtitle && (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+                              {pt.subtitle}
+                            </p>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                          {active ? 'Viewing' : 'Focus'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-3 pt-1">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {uniqueExtras.length > 0
-                ? `${uniqueExtras.length + 1} check-in locations recorded`
+              {allPoints.length > 1
+                ? `${allPoints.length} locations recorded`
                 : 'Recorded automatically on check-in'}
             </p>
             <a

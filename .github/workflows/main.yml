@@ -45,8 +45,13 @@ jobs:
           npm install --legacy-peer-deps @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
+          cp -r resources/android-icons/mipmap-* android/app/src/main/res/
           node -e '
             const fs = require(`fs`);
+            const bgPath = `android/app/src/main/res/values/ic_launcher_background.xml`;
+            if (fs.existsSync(bgPath)) {
+              fs.writeFileSync(bgPath, `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#000000</color>\n</resources>\n`);
+            }
             const manifestPath = `android/app/src/main/AndroidManifest.xml`;
             let xml = fs.readFileSync(manifestPath, `utf8`);
             const additions = [
@@ -75,8 +80,8 @@ jobs:
             gh release upload "$TAG" dist.zip android/app/build/outputs/apk/debug/*.apk --clobber
           else
             gh release create "$TAG" dist.zip android/app/build/outputs/apk/debug/*.apk \
-              --title "PassCheck $TAG" \
-              --notes "In-app OTA bundle (dist.zip) and Android APK build #${{ github.run_number }}."
+              --title "Boys of Samu Tracker $TAG" \
+              --notes "Boys of Samu in-app OTA bundle (dist.zip) and Android APK build #${{ github.run_number }}."
           fi
 
       - name: Upload APK artifact

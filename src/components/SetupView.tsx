@@ -19,17 +19,22 @@ import {
   Sun,
   Trash2,
   Upload,
+  UserPlus,
   Vibrate,
   Volume2,
 } from 'lucide-react';
 import type {
   AppSettings,
+  ApprovedAdmin,
   AttendanceRecord,
   LiveLocationState,
   LocationSnapshot,
   Session,
 } from '../types/attendance';
-import { formatEventLabel } from '../store/useAttendanceStore';
+import {
+  formatEventLabel,
+  FOUNDING_OWNER_EMAIL,
+} from '../store/useAttendanceStore';
 import type { AppUpdaterState } from '../utils/appUpdater';
 import { formatLocationLabel } from '../utils/location';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -38,6 +43,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface SetupViewProps {
   currentUser: User;
+  approvedAdmins: ApprovedAdmin[];
   hasLegacyLocalData: boolean;
   settings: AppSettings;
   liveLocation: LiveLocationState;
@@ -50,6 +56,14 @@ interface SetupViewProps {
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   onSignOutAdmin: () => Promise<void>;
+  onAddApprovedAdmin: (input: {
+    email: string;
+    name: string;
+    role: 'Chairman / BOD' | 'Admin';
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onRemoveApprovedAdmin: (
+    email: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onMigrateLocalData: () => Promise<boolean>;
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
@@ -67,6 +81,7 @@ interface SetupViewProps {
 
 export const SetupView: React.FC<SetupViewProps> = ({
   currentUser,
+  approvedAdmins,
   hasLegacyLocalData,
   settings,
   liveLocation,
@@ -79,6 +94,8 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onGoogleSignIn,
   onGoogleSignOut,
   onSignOutAdmin,
+  onAddApprovedAdmin,
+  onRemoveApprovedAdmin,
   onMigrateLocalData,
   onOpenGoogleSheets,
   onUpdateSettings,
@@ -101,6 +118,11 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const [migrationMessage, setMigrationMessage] = useState('');
   const [repoInput, setRepoInput] = useState(updater.githubRepo);
   const [repoSavedMsg, setRepoSavedMsg] = useState('');
+  const [adminEmailInput, setAdminEmailInput] = useState('');
+  const [adminNameInput, setAdminNameInput] = useState('');
+  const [adminRoleInput, setAdminRoleInput] = useState<'Admin' | 'Chairman / BOD'>('Admin');
+  const [adminFeedback, setAdminFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [savingAdmin, setSavingAdmin] = useState(false);
 
   useEffect(() => {
     setRepoInput(updater.githubRepo);
@@ -175,6 +197,172 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <LogOut className="w-4 h-4" />
             <span>Sign Out</span>
           </button>
+        </section>
+
+        {/* Approved Admins Security Allowlist */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Approved Admins (Security Lock)
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Only approved admin emails on this list can sign in and access Boys of Samu rosters, passes, or logs.
+              </p>
+            </div>
+            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+              {approvedAdmins.some((a) => a.email === FOUNDING_OWNER_EMAIL)
+                ? approvedAdmins.length
+                : approvedAdmins.length + 1}{' '}
+              approved
+            </span>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!adminEmailInput.trim()) return;
+              setSavingAdmin(true);
+              setAdminFeedback(null);
+              try {
+                const res = await onAddApprovedAdmin({
+                  email: adminEmailInput,
+                  name: adminNameInput,
+                  role: adminRoleInput,
+                });
+                if (res.ok) {
+                  setAdminFeedback({
+                    ok: true,
+                    msg: `${adminEmailInput.trim().toLowerCase()} approved for admin access.`,
+                  });
+                  setAdminEmailInput('');
+                  setAdminNameInput('');
+                } else {
+                  setAdminFeedback({
+                    ok: false,
+                    msg: res.error || 'Could not add admin.',
+                  });
+                }
+              } finally {
+                setSavingAdmin(false);
+              }
+            }}
+            className="space-y-2.5"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="email"
+                required
+                value={adminEmailInput}
+                onChange={(e) => setAdminEmailInput(e.target.value)}
+                placeholder="officer@gmail.com"
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+              <input
+                type="text"
+                value={adminNameInput}
+                onChange={(e) => setAdminNameInput(e.target.value)}
+                placeholder="Officer name (optional)"
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                aria-label="Approved admin role"
+                value={adminRoleInput}
+                onChange={(e) =>
+                  setAdminRoleInput(
+                    e.target.value === 'Chairman / BOD' ? 'Chairman / BOD' : 'Admin'
+                  )
+                }
+                className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                <option value="Admin">Admin</option>
+                <option value="Chairman / BOD">Chairman / BOD</option>
+              </select>
+
+              <button
+                type="submit"
+                disabled={savingAdmin}
+                className="flex-1 min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>{savingAdmin ? 'Saving...' : 'Approve Admin Email'}</span>
+              </button>
+            </div>
+          </form>
+
+          {adminFeedback && (
+            <p
+              className={`text-xs font-medium ${
+                adminFeedback.ok
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-rose-700 dark:text-rose-400'
+              }`}
+            >
+              {adminFeedback.msg}
+            </p>
+          )}
+
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-100 dark:border-slate-800 rounded-xl overflow-hidden">
+            {!approvedAdmins.some((a) => a.email === FOUNDING_OWNER_EMAIL) && (
+              <li className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/50">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    Founding Owner
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    {FOUNDING_OWNER_EMAIL} · Chairman / BOD
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  Protected
+                </span>
+              </li>
+            )}
+            {approvedAdmins.map((admin) => {
+              const isOwner = admin.email === FOUNDING_OWNER_EMAIL;
+              const isSelf =
+                admin.email === (currentUser.email ?? '').trim().toLowerCase();
+              const locked = isOwner || isSelf;
+              return (
+                <li
+                  key={admin.email}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {admin.name}
+                      {isSelf ? ' (You)' : ''}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                      {admin.email} · {admin.role}
+                    </p>
+                  </div>
+                  {locked ? (
+                    <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">
+                      {isOwner ? 'Owner' : 'Active'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await onRemoveApprovedAdmin(admin.email);
+                        if (!res.ok && res.error) {
+                          setAdminFeedback({ ok: false, msg: res.error });
+                        }
+                      }}
+                      aria-label={`Revoke admin access for ${admin.email}`}
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </section>
 
         {hasLegacyLocalData && (

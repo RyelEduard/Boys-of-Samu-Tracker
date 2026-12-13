@@ -19,7 +19,9 @@ import {
 } from 'firebase/firestore';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type {
+  AdminAccessStatus,
   AppSettings,
+  ApprovedAdmin,
   AttendanceRecord,
   CheckInMethod,
   DuplicateScanMode,
@@ -30,6 +32,7 @@ import type {
   PendingScanItem,
   Session,
 } from '../types/attendance';
+import { refreshAdminAuthUser } from '../utils/adminAuth';
 import { auth, db, handleFirestoreError, OperationType } from '../utils/firebase';
 import { clearCachedAccessToken } from '../utils/googleAuth';
 import {
@@ -51,8 +54,10 @@ const LEGACY_STORAGE_KEY = 'passcheck_attendance_v1';
 const DEVICE_PREFS_KEY = 'passcheck_device_prefs_v1';
 const PENDING_SCANS_KEY = 'passcheck_pending_scans_v1';
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const EMAIL_KEY_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 const WEAK_SIGNAL_TIMEOUT_MS = 4500;
 const LOCATION_CACHE_TTL_MS = 120000;
+export const FOUNDING_OWNER_EMAIL = 'moreno.eduard13@gmail.com';
 
 interface DevicePrefs {
   soundEnabled: boolean;
@@ -264,6 +269,9 @@ export function useAttendanceStore() {
   const isOnline = useOnlineStatus();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [accessStatus, setAccessStatus] = useState<AdminAccessStatus>('checking');
+  const [authRefreshNonce, setAuthRefreshNonce] = useState(0);
+  const [approvedAdmins, setApprovedAdmins] = useState<ApprovedAdmin[]>([]);
 
   const [rawMembers, setRawMembers] = useState<Member[]>([]);
   const [membersLoaded, setMembersLoaded] = useState(false);
@@ -277,7 +285,7 @@ export function useAttendanceStore() {
   const [isFlushingQueue, setIsFlushingQueue] = useState(false);
   const [queueSyncError, setQueueSyncError] = useState('');
 
-  const [cloudGroupName, setCloudGroupName] = useState<string>('My Group');
+  const [cloudGroupName, setCloudGroupName] = useState<string>('Boys of Samu');
   const [cloudSheetSettings, setCloudSheetSettings] = useState<{
     linkedSheetId?: string;
     linkedSheetTitle?: string;
@@ -338,21 +346,93 @@ export function useAttendanceStore() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
+        setAccessStatus('unauthorized');
+        setApprovedAdmins([]);
         setRawMembers([]);
         setMembersLoaded(false);
         setFirestoreSessions([]);
         setFirestoreRecords([]);
         setAttendanceLoaded(false);
         setDraftSession(null);
+      } else {
+        setAccessStatus('checking');
       }
     });
     return unsub;
   }, []);
 
-  // Attach real-time Firestore listeners once authenticated
+  // Verify Approved Admins allowlist status for signed-in user
   useEffect(() => {
-    if (!authReady || !user) {
+    if (!authReady || !user) return;
+
+    const emailLower = (user.email ?? '').trim().toLowerCase();
+    if (!emailLower) {
+      setAccessStatus('unauthorized');
+      setRawMembers([]);
+      setMembersLoaded(false);
+      setFirestoreSessions([]);
+      setFirestoreRecords([]);
+      setAttendanceLoaded(false);
+      setApprovedAdmins([]);
       return;
+    }
+
+    if (emailLower === FOUNDING_OWNER_EMAIL) {
+      setAccessStatus('approved');
+      return;
+    }
+
+    setAccessStatus('checking');
+    const selfRef = doc(db, 'approvedAdmins', emailLower);
+    const unsubSelf = onSnapshot(
+      selfRef,
+      (snap) => {
+        if (snap.exists()) {
+          setAccessStatus('approved');
+        } else {
+          setAccessStatus('unauthorized');
+          setRawMembers([]);
+          setMembersLoaded(false);
+          setFirestoreSessions([]);
+          setFirestoreRecords([]);
+          setAttendanceLoaded(false);
+          setApprovedAdmins([]);
+        }
+      },
+      () => {
+        setAccessStatus('unauthorized');
+      }
+    );
+
+    return () => unsubSelf();
+  }, [authReady, user, authRefreshNonce]);
+
+  // Attach real-time Firestore listeners once authenticated and approved
+  useEffect(() => {
+    if (!authReady || !user || accessStatus !== 'approved') {
+      return;
+    }
+
+    const emailLower = (user.email ?? '').trim().toLowerCase();
+    if (emailLower === FOUNDING_OWNER_EMAIL) {
+      const ownerDocRef = doc(db, 'approvedAdmins', FOUNDING_OWNER_EMAIL);
+      getDoc(ownerDocRef)
+        .then((snap) => {
+          if (!snap.exists()) {
+            return setDoc(ownerDocRef, {
+              email: FOUNDING_OWNER_EMAIL,
+              name: user.displayName?.trim() || 'Chairman / Owner',
+              role: 'Chairman / BOD',
+              addedByUid: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          return undefined;
+        })
+        .catch(() => {
+          // Ignore silent background owner seed error
+        });
     }
 
     const membersQuery = query(
@@ -519,13 +599,43 @@ export function useAttendanceStore() {
       }
     );
 
+    const approvedAdminsQuery = query(
+      collection(db, 'approvedAdmins'),
+      orderBy('createdAt', 'asc'),
+      limit(100)
+    );
+
+    const unsubAdmins = onSnapshot(
+      approvedAdminsQuery,
+      (snap) => {
+        const list: ApprovedAdmin[] = snap.docs.map((d) => {
+          const data = d.data();
+          const role: ApprovedAdmin['role'] =
+            data.role === 'Chairman / BOD' ? 'Chairman / BOD' : 'Admin';
+          return {
+            email: String(data.email ?? d.id).toLowerCase(),
+            name: String(data.name ?? d.id),
+            role,
+            addedByUid: data.addedByUid ? String(data.addedByUid) : undefined,
+            createdAt: timestampToIso(data.createdAt),
+            updatedAt: data.updatedAt ? timestampToIso(data.updatedAt) : undefined,
+          };
+        });
+        setApprovedAdmins(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'approvedAdmins');
+      }
+    );
+
     return () => {
       unsubMembers();
       unsubSessions();
       unsubAttendance();
       unsubSettings();
+      unsubAdmins();
     };
-  }, [authReady, user]);
+  }, [accessStatus, authReady, user]);
 
   // Hierarchy-sorted member roster: Chairman/BOD -> Admin -> Official Member -> Aspirant
   const members = useMemo(
@@ -765,7 +875,7 @@ export function useAttendanceStore() {
 
   // Auto-promote Aspirants to Official Member once they attend 2 distinct Tambikes
   useEffect(() => {
-    if (!user || !attendanceLoaded || !isOnline) return;
+    if (!user || accessStatus !== 'approved' || !attendanceLoaded || !isOnline) return;
 
     for (const member of members) {
       if (!isAspirantRole(member.role)) {
@@ -1245,7 +1355,8 @@ export function useAttendanceStore() {
     async (
       member: Member,
       sessionId: string,
-      method: CheckInMethod
+      method: CheckInMethod,
+      overrideSession?: Session
     ): Promise<{
       status: 'success' | 'duplicate';
       record: AttendanceRecord;
@@ -1260,7 +1371,9 @@ export function useAttendanceStore() {
       }
 
       const targetSession =
-        displaySessions.find((s) => s.id === sessionId) ?? activeSession;
+        overrideSession ??
+        displaySessions.find((s) => s.id === sessionId) ??
+        activeSession;
 
       const scanMode = devicePrefs.duplicateScanMode;
       const existingSessionRecords = records.filter(
@@ -1600,6 +1713,37 @@ export function useAttendanceStore() {
     [activeSession.id, firestoreRecords, firestoreSessions, pendingScans, records]
   );
 
+  const switchAttendanceEvent = useCallback(
+    async (input: {
+      recordId: string;
+      member: Member;
+      toEventType: 'long-ride' | 'tambike';
+      date: string;
+      method: CheckInMethod;
+    }) => {
+      if (!user) return null;
+      const targetId = `${input.toEventType}-${input.date}`;
+      const existingTarget = recordedSessions.find(
+        (s) => s.eventType === input.toEventType && s.date === input.date
+      );
+      const targetSession: Session = existingTarget ?? {
+        id: targetId,
+        name: defaultEventSessionName(input.toEventType, input.date).slice(0, 160),
+        date: input.date,
+        eventType: input.toEventType,
+        finalized: false,
+        createdByUid: user.uid,
+        createdAt: new Date().toISOString(),
+      };
+
+      await removeAttendanceRecord(input.recordId);
+      setDraftSession(existingTarget ? null : targetSession);
+      setDevicePrefs((prev) => ({ ...prev, activeSessionId: targetSession.id }));
+      return logAttendance(input.member, targetSession.id, input.method, targetSession);
+    },
+    [logAttendance, recordedSessions, removeAttendanceRecord, user]
+  );
+
   const clearSessionLogs = useCallback(
     async (sessionId: string) => {
       setPendingScans((prev) => prev.filter((p) => p.session.id !== sessionId));
@@ -1692,7 +1836,7 @@ export function useAttendanceStore() {
         };
         setCloudSheetSettings(nextSheetState);
         const safeGroupName =
-          (draftGroupName ?? cloudGroupName).trim().slice(0, 120) || 'My Group';
+          (draftGroupName ?? cloudGroupName).trim().slice(0, 120) || 'Boys of Samu';
 
         setDoc(
           doc(db, 'settings', 'group'),
@@ -1791,6 +1935,79 @@ export function useAttendanceStore() {
     clearCachedAccessToken();
     await auth.signOut();
   }, []);
+
+  const recheckAdminAccess = useCallback(async () => {
+    const refreshed = await refreshAdminAuthUser();
+    if (refreshed) {
+      setUser(refreshed);
+      setAuthRefreshNonce((n) => n + 1);
+    }
+  }, []);
+
+  const addApprovedAdmin = useCallback(
+    async (input: {
+      email: string;
+      name: string;
+      role: 'Chairman / BOD' | 'Admin';
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!user) return { ok: false, error: 'Sign in required.' };
+      const cleanEmail = input.email.trim().toLowerCase();
+      if (!EMAIL_KEY_RE.test(cleanEmail) || cleanEmail.length > 160) {
+        return { ok: false, error: 'Enter a valid email address.' };
+      }
+      const cleanName = (input.name.trim() || cleanEmail.split('@')[0]).slice(0, 120);
+      try {
+        const ref = doc(db, 'approvedAdmins', cleanEmail);
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          await updateDoc(ref, {
+            name: cleanName,
+            role: input.role,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            email: cleanEmail,
+            name: cleanName,
+            role: input.role,
+            addedByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to save approved admin.',
+        };
+      }
+    },
+    [user]
+  );
+
+  const removeApprovedAdmin = useCallback(
+    async (email: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!user) return { ok: false, error: 'Sign in required.' };
+      const cleanEmail = email.trim().toLowerCase();
+      if (cleanEmail === FOUNDING_OWNER_EMAIL) {
+        return { ok: false, error: 'The founding owner account cannot be removed.' };
+      }
+      if (cleanEmail === (user.email ?? '').trim().toLowerCase()) {
+        return { ok: false, error: 'You cannot remove your own currently signed-in account.' };
+      }
+      try {
+        await deleteDoc(doc(db, 'approvedAdmins', cleanEmail));
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to remove admin.',
+        };
+      }
+    },
+    [user]
+  );
 
   // JSON Backup & Legacy Local-to-Cloud Import
   const exportBackupJson = useCallback(() => {
@@ -2042,6 +2259,11 @@ export function useAttendanceStore() {
     user,
     setUser,
     authReady,
+    accessStatus,
+    approvedAdmins,
+    recheckAdminAccess,
+    addApprovedAdmin,
+    removeApprovedAdmin,
     members,
     sessions: recordedSessions,
     allSessions: displaySessions,
@@ -2066,6 +2288,7 @@ export function useAttendanceStore() {
     setActiveSession,
     deleteSession,
     logAttendance,
+    switchAttendanceEvent,
     removeAttendanceRecord,
     clearSessionLogs,
     updateSettings,

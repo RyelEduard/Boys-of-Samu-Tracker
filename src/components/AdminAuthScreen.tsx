@@ -4,8 +4,11 @@ import {
   AlertCircle,
   CheckCircle2,
   KeyRound,
-  QrCode,
+  LogOut,
+  RefreshCw,
+  ShieldAlert,
 } from 'lucide-react';
+import type { AdminAccessStatus } from '../types/attendance';
 import {
   registerAdminWithEmail,
   resetAdminPassword,
@@ -13,15 +16,24 @@ import {
 } from '../utils/adminAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
+const BOS_LOGO_URL = '/assets/aistudio/received_2287619761786372_cf68ca57.jpeg';
+
 interface AdminAuthScreenProps {
   user: User | null;
   authReady: boolean;
+  accessStatus: AdminAccessStatus;
   onGoogleSignIn: () => Promise<void>;
+  onRecheckAccess: () => Promise<void>;
+  onSignOut: () => Promise<void>;
 }
 
 export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
+  user,
   authReady,
+  accessStatus,
   onGoogleSignIn,
+  onRecheckAccess,
+  onSignOut,
 }) => {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -31,16 +43,83 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
-  if (!authReady) {
+  if (!authReady || (user && accessStatus === 'checking')) {
+    return (
+      <div className="min-h-screen bg-[#0B0D10] flex items-center justify-center p-4">
+        <div className="text-center space-y-4">
+          <div className="w-36 h-20 rounded-2xl overflow-hidden bg-black border border-slate-800 mx-auto shadow-lg flex items-center justify-center p-1.5">
+            <img
+              src={BOS_LOGO_URL}
+              alt="Boys of Samu"
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <p className="text-sm font-medium text-slate-300">
+            {user ? 'Verifying admin access...' : 'Connecting to Boys of Samu Cloud...'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (user && accessStatus === 'unauthorized') {
     return (
       <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 flex items-center justify-center p-4">
-        <div className="text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-teal-700 text-white flex items-center justify-center mx-auto">
-            <QrCode className="w-6 h-6" />
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-sm">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                Admin Access Required
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                Signed in as {user.email}
+              </p>
+            </div>
           </div>
-          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-            Connecting to PassCheck Cloud...
-          </p>
+
+          <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1.5">
+            <p>
+              This account is not on the <strong>Boys of Samu Approved Admins</strong> allowlist yet.
+            </p>
+            <p>
+              Ask the Chairman / BOD or an existing approved admin to add{' '}
+              <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                {user.email}
+              </span>{' '}
+              under <strong>Setup → Approved Admins</strong>.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={async () => {
+                setSubmitting(true);
+                try {
+                  await onRecheckAccess();
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Recheck Access</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -62,7 +141,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
         err instanceof Error ? err.message : 'Authentication failed.';
       if (msg.includes('operation-not-allowed')) {
         setErrorMsg(
-          'Email/Password login is not enabled yet in your Firebase Console (Authentication -> Sign-in method -> Email/Password). Enable it there, or use Sign in with Google below.'
+          'Email/Password login is not enabled yet in your Firebase Console (Authentication -> Sign-in method -> Email/Password). Enable it there, or use Continue with Google below.'
         );
       } else if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
         setErrorMsg('Incorrect email or password.');
@@ -116,16 +195,20 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
   return (
     <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
-            <QrCode className="w-6 h-6" />
+        <div className="flex items-center gap-3.5">
+          <div className="w-16 h-11 rounded-xl overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-1">
+            <img
+              src={BOS_LOGO_URL}
+              alt="Boys of Samu"
+              className="w-full h-full object-contain"
+            />
           </div>
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              PassCheck Admin
+          <div className="min-w-0">
+            <h1 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              Boys of Samu Admin
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Real-time Cloud Firestore attendance across devices
+              QR Attendance &amp; Tambike Cloud Tracker
             </p>
           </div>
         </div>
@@ -189,7 +272,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="e.g. Coach Eduard"
+                placeholder="e.g. Chairman Eduard"
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
               />
             </div>

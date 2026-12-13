@@ -293,6 +293,49 @@
         }
       },
       "required": ["groupName", "updatedByUid", "updatedAt"]
+    },
+    "ApprovedAdmin": {
+      "title": "ApprovedAdmin",
+      "description": "Allowlisted administrator email permitted to read and manage attendance records.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase email address of the approved administrator.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name or label for the admin.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Chairman / BOD", "Admin"],
+          "description": "Admin permission tier."
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID of the admin who added this allowlist entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this admin was approved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this entry was last updated."
+        }
+      },
+      "required": ["email", "name", "role", "addedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -311,6 +354,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/GroupSettings" },
       "description": "Shared group configuration documents."
+    },
+    "/approvedAdmins/{adminEmail}": {
+      "schema": { "$ref": "#/entities/ApprovedAdmin" },
+      "description": "Allowlist of verified admin emails permitted to access the tracker."
     }
   }
 }

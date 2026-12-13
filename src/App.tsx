@@ -11,7 +11,6 @@ import {
   Coffee,
   FileSpreadsheet,
   Moon,
-  QrCode,
   ScanLine,
   SlidersHorizontal,
   Sun,
@@ -50,6 +49,8 @@ import {
 } from './utils/googleAuth';
 
 type NavTab = 'scan' | 'members' | 'logs' | 'tambikes' | 'setup';
+
+const BOS_LOGO_URL = '/assets/aistudio/received_2287619761786372_cf68ca57.jpeg';
 
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
@@ -282,6 +283,49 @@ function AppWorkspace() {
     [store.records]
   );
 
+  const handleOpenAllTambikeSpotsMap = useCallback(() => {
+    const spots: MapPinPoint[] = [];
+
+    for (const session of [...countedTambikes].reverse()) {
+      const sessionRecords = store.records.filter((r) => r.sessionId === session.id);
+      const riderCount = new Set(sessionRecords.map((r) => r.memberId)).size;
+      const firstCoordRec = sessionRecords.find(
+        (r) => typeof r.latitude === 'number' && typeof r.longitude === 'number'
+      );
+
+      const lat =
+        typeof session.latitude === 'number'
+          ? session.latitude
+          : firstCoordRec?.latitude;
+      const lng =
+        typeof session.longitude === 'number'
+          ? session.longitude
+          : firstCoordRec?.longitude;
+
+      if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+
+      spots.push({
+        id: `tambike-spot-${session.id}`,
+        title: session.name,
+        subtitle: `${session.date} · ${riderCount} rider${riderCount === 1 ? '' : 's'}`,
+        latitude: lat,
+        longitude: lng,
+        accuracy: session.locationAccuracy ?? firstCoordRec?.locationAccuracy,
+        locationName: session.locationName || firstCoordRec?.locationName,
+      });
+    }
+
+    if (spots.length === 0) return;
+
+    setMapModalState({
+      isOpen: true,
+      heading: 'All Tambike Spots',
+      subheading: `${spots.length} GPS-pinned Tambike location${spots.length === 1 ? '' : 's'}`,
+      primaryPoint: spots[0],
+      extraPoints: spots.slice(1),
+    });
+  }, [countedTambikes, store.records]);
+
   const handleCloseMapModal = useCallback(() => {
     setMapModalState((prev) => ({ ...prev, isOpen: false }));
   }, []);
@@ -290,12 +334,15 @@ function AppWorkspace() {
     void store.refreshCurrentLocation(false);
   }, [store.refreshCurrentLocation]);
 
-  if (!store.authReady || !store.user) {
+  if (!store.authReady || !store.user || store.accessStatus !== 'approved') {
     return (
       <AdminAuthScreen
         user={store.user}
         authReady={store.authReady}
+        accessStatus={store.accessStatus}
         onGoogleSignIn={handleGoogleSignIn}
+        onRecheckAccess={store.recheckAdminAccess}
+        onSignOut={handleAdminSignOut}
       />
     );
   }
@@ -380,13 +427,22 @@ function AppWorkspace() {
 
       {/* Desktop Navigation Rail */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800">
-          <div className="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
-            <QrCode className="w-5 h-5" />
+        <div className="h-16 px-4 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="w-12 h-9 rounded-lg overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+            <img
+              src={BOS_LOGO_URL}
+              alt="Boys of Samu"
+              className="w-full h-full object-contain"
+            />
           </div>
-          <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-            PassCheck
-          </span>
+          <div className="min-w-0">
+            <span className="block text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              Boys of Samu
+            </span>
+            <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+              QR Tracker
+            </span>
+          </div>
         </div>
 
         <nav className="flex-1 p-3 space-y-1">
@@ -435,8 +491,12 @@ function AppWorkspace() {
       {/* Mobile Compact Top App Bar (52px height) */}
       <header className="md:hidden sticky top-0 z-30 h-[52px] pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
-            <QrCode className="w-4 h-4" />
+          <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+            <img
+              src={BOS_LOGO_URL}
+              alt="Boys of Samu"
+              className="w-full h-full object-contain"
+            />
           </div>
           <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
             {pageTitles[activeTab]}
@@ -544,6 +604,7 @@ function AppWorkspace() {
               }
               onLoadSampleGroup={store.loadSampleGroup}
               onOpenGoogleSheets={openGoogleSheets}
+              onOpenSessionMap={handleOpenSessionMap}
             />
           )}
 
@@ -563,6 +624,7 @@ function AppWorkspace() {
               onSelectEventSession={store.selectOrCreateEventSession}
               onCreateSession={(name, date) => store.createSession(name, date)}
               onLogAttendance={store.logAttendance}
+              onSwitchAttendanceEvent={store.switchAttendanceEvent}
               onChangeDuplicateScanMode={(duplicateScanMode) =>
                 store.updateSettings({ duplicateScanMode })
               }
@@ -611,12 +673,14 @@ function AppWorkspace() {
               onSetTambikeExempt={store.setMemberTambikeExempt}
               onSyncMonthlyToSheets={handleSyncTambikeMonthly}
               onOpenSessionMap={handleOpenSessionMap}
+              onOpenAllSpotsMap={handleOpenAllTambikeSpotsMap}
             />
           )}
 
           {activeTab === 'setup' && (
             <SetupView
               currentUser={store.user}
+              approvedAdmins={store.approvedAdmins}
               hasLegacyLocalData={store.hasLegacyLocalData}
               settings={store.settings}
               liveLocation={store.liveLocation}
@@ -629,6 +693,8 @@ function AppWorkspace() {
               onGoogleSignIn={handleGoogleSignIn}
               onGoogleSignOut={handleDisconnectSheets}
               onSignOutAdmin={handleAdminSignOut}
+              onAddApprovedAdmin={store.addApprovedAdmin}
+              onRemoveApprovedAdmin={store.removeApprovedAdmin}
               onMigrateLocalData={store.migrateLocalDataToCloud}
               onOpenGoogleSheets={openGoogleSheets}
               onUpdateSettings={store.updateSettings}

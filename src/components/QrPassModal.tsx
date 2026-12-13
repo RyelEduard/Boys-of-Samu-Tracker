@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Pencil, QrCode, Share2, Trash2, X } from 'lucide-react';
+import { Download, History, Pencil, QrCode, Share2, Trash2, X } from 'lucide-react';
 import type { Member } from '../types/attendance';
 import {
   dataUrlToFile,
@@ -22,6 +22,7 @@ interface QrPassModalProps {
   aspirantTambikes?: number;
   groupName: string;
   onClose: () => void;
+  onOpenHistory?: (member: Member) => void;
   onUpdate: (id: string, patch: { name: string; role: string }) => void;
   onDelete: (id: string) => void;
 }
@@ -31,6 +32,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
   aspirantTambikes,
   groupName,
   onClose,
+  onOpenHistory,
   onUpdate,
   onDelete,
 }) => {
@@ -270,15 +272,27 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(true)}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-3 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  <Pencil className="w-4 h-4" />
-                  <span>Edit Details</span>
-                </button>
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-3 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Pencil className="w-4 h-4" />
+                    <span>Edit</span>
+                  </button>
+                  {onOpenHistory && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenHistory(member)}
+                      className="min-h-[44px] inline-flex items-center gap-2 px-3 rounded-xl text-sm font-medium text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
+                    >
+                      <History className="w-4 h-4" />
+                      <span>History</span>
+                    </button>
+                  )}
+                </div>
 
                 {confirmDelete ? (
                   <div className="flex items-center gap-2">

@@ -32,3 +32,10 @@ export async function registerAdminWithEmail(
 export async function resetAdminPassword(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim());
 }
+
+export async function refreshAdminAuthUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  await auth.currentUser.reload();
+  await auth.currentUser.getIdToken(true);
+  return auth.currentUser;
+}

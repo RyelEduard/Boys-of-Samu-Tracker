@@ -98,12 +98,31 @@ export interface AppSettings {
   appsScriptUrl?: string;
 }
 
+export interface ApprovedAdmin {
+  email: string;
+  name: string;
+  role: 'Chairman / BOD' | 'Admin';
+  addedByUid?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type AdminAccessStatus =
+  | 'checking'
+  | 'approved'
+  | 'unauthorized';
+
 export interface ScanFeedback {
   status: 'success' | 'duplicate' | 'unknown';
   title: string;
   subtitle: string;
   timestamp: string;
   member?: Member;
+  recordId?: string;
+  sessionId?: string;
+  sessionDate?: string;
+  sessionEventType?: EventType;
+  method?: CheckInMethod;
   queuedOffline?: boolean;
   promotedToOfficial?: boolean;
   locationLabel?: string;

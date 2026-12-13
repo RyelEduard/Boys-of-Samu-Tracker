@@ -3,6 +3,7 @@ import {
   Archive,
   Download,
   FileSpreadsheet,
+  History,
   QrCode,
   Search,
   Sparkles,
@@ -27,6 +28,7 @@ import {
   MEMBER_ROLE_OPTIONS,
 } from '../utils/roles';
 import type { SheetsModalMode } from './GoogleSheetsModal';
+import { MemberHistoryModal } from './MemberHistoryModal';
 import { QrPassModal } from './QrPassModal';
 
 interface MembersViewProps {
@@ -41,6 +43,7 @@ interface MembersViewProps {
   onUpdateGroupName: (name: string) => void;
   onLoadSampleGroup: () => void;
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
+  onOpenSessionMap: (session: Session, focusRecord?: AttendanceRecord) => void;
 }
 
 const MemberQrThumb: React.FC<{ member: Member }> = ({ member }) => {
@@ -48,7 +51,7 @@ const MemberQrThumb: React.FC<{ member: Member }> = ({ member }) => {
 
   useEffect(() => {
     let active = true;
-    renderQrDataUrl(encodeMemberQrPayload(member), 180).then((url) => {
+    renderQrDataUrl(encodeMemberQrPayload(member), 220).then((url) => {
       if (active) setSrc(url);
     });
     return () => {
@@ -68,7 +71,7 @@ const MemberQrThumb: React.FC<{ member: Member }> = ({ member }) => {
     <img
       src={src}
       alt={`QR code for ${member.name}`}
-      className="w-20 h-20 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 shrink-0"
+      className="w-20 h-20 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-0.5 shrink-0"
     />
   );
 };
@@ -85,9 +88,11 @@ export const MembersView: React.FC<MembersViewProps> = ({
   onUpdateGroupName,
   onLoadSampleGroup,
   onOpenGoogleSheets,
+  onOpenSessionMap,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [historyMemberId, setHistoryMemberId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
 
@@ -99,6 +104,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const selectedMember = members.find((m) => m.id === selectedMemberId) ?? null;
+  const historyMember = members.find((m) => m.id === historyMemberId) ?? null;
 
   const filteredMembers = members.filter((m) => {
     const q = search.trim().toLowerCase();
@@ -301,23 +307,36 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   <MemberQrThumb member={member} />
                 </button>
                 <div className="min-w-0 flex-1 pt-0.5">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
-                    {member.name}
-                  </h3>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {member.role}
-                    {isAspirantRole(member.role) && (
-                      <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                        {' '}
-                        ·{' '}
-                        {Math.min(
-                          getAspirantTambikeCount(member.id, sessions, records),
-                          ASPIRANT_TARGET_TAMBIKES
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                        {member.name}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {member.role}
+                        {isAspirantRole(member.role) && (
+                          <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                            {' '}
+                            ·{' '}
+                            {Math.min(
+                              getAspirantTambikeCount(member.id, sessions, records),
+                              ASPIRANT_TARGET_TAMBIKES
+                            )}
+                            /{ASPIRANT_TARGET_TAMBIKES} Tambikes
+                          </span>
                         )}
-                        /{ASPIRANT_TARGET_TAMBIKES} Tambikes
-                      </span>
-                    )}
-                  </p>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryMemberId(member.id)}
+                      aria-label={`View attendance history for ${member.name}`}
+                      title="Attendance History"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+                    >
+                      <History className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -494,8 +513,22 @@ export const MembersView: React.FC<MembersViewProps> = ({
         }
         groupName={groupName}
         onClose={() => setSelectedMemberId(null)}
+        onOpenHistory={(m) => {
+          setSelectedMemberId(null);
+          setHistoryMemberId(m.id);
+        }}
         onUpdate={onUpdateMember}
         onDelete={onDeleteMember}
+      />
+
+      {/* Member Attendance History Modal */}
+      <MemberHistoryModal
+        member={historyMember}
+        sessions={sessions}
+        records={records}
+        onClose={() => setHistoryMemberId(null)}
+        onOpenQrPass={(m) => setSelectedMemberId(m.id)}
+        onOpenSessionMap={onOpenSessionMap}
       />
     </div>
   );

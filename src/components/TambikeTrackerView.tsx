@@ -34,6 +34,7 @@ interface TambikeTrackerViewProps {
     summaries: MemberTambikeSummary[]
   ) => void;
   onOpenSessionMap: (session: Session) => void;
+  onOpenAllSpotsMap: () => void;
 }
 
 export interface MemberTambikeSummary {
@@ -162,6 +163,7 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
   onSetTambikeExempt,
   onSyncMonthlyToSheets,
   onOpenSessionMap,
+  onOpenAllSpotsMap,
 }) => {
   const currentMonth = todayIsoDate().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
@@ -215,6 +217,19 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
         : countedTambikes.filter((s) => s.date.startsWith(selectedMonth)),
     [countedTambikes, selectedMonth]
   );
+
+  const hasAnyTambikeGps = useMemo(() => {
+    return countedTambikes.some(
+      (s) =>
+        (typeof s.latitude === 'number' && typeof s.longitude === 'number') ||
+        records.some(
+          (r) =>
+            r.sessionId === s.id &&
+            typeof r.latitude === 'number' &&
+            typeof r.longitude === 'number'
+        )
+    );
+  }, [countedTambikes, records]);
 
   const filteredSummaries = useMemo(() => {
     const base =
@@ -346,6 +361,17 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
                 ))}
               </select>
             </div>
+
+            {hasAnyTambikeGps && (
+              <button
+                type="button"
+                onClick={onOpenAllSpotsMap}
+                className="min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MapPin className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>All Spots Map</span>
+              </button>
+            )}
 
             <button
               type="button"
