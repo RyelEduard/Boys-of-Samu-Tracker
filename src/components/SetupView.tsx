@@ -14,6 +14,7 @@ import {
   Moon,
   RefreshCw,
   RotateCcw,
+  ScanLine,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -22,6 +23,7 @@ import {
   UserPlus,
   Vibrate,
   Volume2,
+  WifiOff,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -182,9 +184,29 @@ export const SetupView: React.FC<SetupViewProps> = ({
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Admin Account &amp; Cloud Sync
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Admin Account &amp; Cloud Sync
+                </h2>
+                {(() => {
+                  const currentEmailLower = (currentUser.email ?? '').trim().toLowerCase();
+                  const currentAdmin = approvedAdmins.find((a) => a.email === currentEmailLower);
+                  const roleLabel =
+                    currentAdmin?.role ??
+                    (currentEmailLower === FOUNDING_OWNER_EMAIL ? 'App Owner' : 'Admin');
+                  return (
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                        roleLabel === 'App Owner'
+                          ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
+                          : 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                      }`}
+                    >
+                      {roleLabel}
+                    </span>
+                  );
+                })()}
+              </div>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 truncate">
                 Signed in as {currentUser.email} · Real-time Firestore active
               </p>
@@ -312,14 +334,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
               <li className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/50">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                    Founding Owner
+                    App Owner
                   </p>
                   <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                    {FOUNDING_OWNER_EMAIL} · Chairman / BOD
+                    {FOUNDING_OWNER_EMAIL} · App Owner
                   </p>
                 </div>
-                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
-                  Protected
+                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 shrink-0">
+                  App Owner
                 </span>
               </li>
             )}
@@ -339,12 +361,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
                       {isSelf ? ' (You)' : ''}
                     </p>
                     <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                      {admin.email} · {admin.role}
+                      {admin.email} · {isOwner ? 'App Owner' : admin.role}
                     </p>
                   </div>
                   {locked ? (
-                    <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">
-                      {isOwner ? 'Owner' : 'Active'}
+                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 shrink-0">
+                      {isOwner ? 'App Owner' : 'Active'}
                     </span>
                   ) : (
                     <button
@@ -807,6 +829,55 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   </button>
                 </div>
               )}
+            </div>
+
+            <div className="py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <WifiOff className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Auto Scan-Only When Offline
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Open streamlined QR Scan-Only Mode when mobile data is off and queue check-ins locally
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.scanOnlyWhenOffline}
+                  onClick={() =>
+                    onUpdateSettings({
+                      scanOnlyWhenOffline: !settings.scanOnlyWhenOffline,
+                    })
+                  }
+                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    settings.scanOnlyWhenOffline
+                      ? 'bg-teal-700'
+                      : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                      settings.scanOnlyWhenOffline
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+              <div className="pl-7">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ manualScanOnlyMode: true })}
+                  className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                  <span>Enter Scan-Only Mode Now</span>
+                </button>
+              </div>
             </div>
 
             <div className="pt-3 flex items-center justify-between gap-4">

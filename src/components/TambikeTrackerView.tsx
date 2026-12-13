@@ -13,6 +13,7 @@ import {
 import { todayIsoDate } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
 import { formatLocationLabel } from '../utils/location';
+import { useBackButtonHandler } from '../utils/backNavigation';
 import {
   ASPIRANT_TARGET_TAMBIKES,
   getAspirantTambikeCount,
@@ -174,6 +175,8 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
   const [editingExemptId, setEditingExemptId] = useState<string | null>(null);
   const [exemptReasonInput, setExemptReasonInput] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
+
+  useBackButtonHandler(Boolean(editingExemptId), () => setEditingExemptId(null));
 
   const countedTambikes = useMemo(
     () => getCountedTambikeSessions(sessions, records),

@@ -1,6 +1,7 @@
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
 
 export const MEMBER_ROLE_OPTIONS = [
+  'App Owner',
   'Chairman / BOD',
   'Admin',
   'Official Member',
@@ -17,6 +18,9 @@ export function normalizeMemberRole(raw?: string | null): string {
   if (!trimmed) return DEFAULT_MEMBER_ROLE;
   const lower = trimmed.toLowerCase();
 
+  if (lower === 'app owner' || lower === 'owner' || lower === 'founder') {
+    return 'App Owner';
+  }
   if (
     lower === 'chairman / bod' ||
     lower === 'chairman/bod' ||
@@ -43,29 +47,32 @@ export function normalizeMemberRole(raw?: string | null): string {
 
 export function getRoleRank(role?: string | null): number {
   const lower = (role ?? '').trim().toLowerCase();
-  if (!lower) return 2;
+  if (!lower) return 3;
+  if (lower === 'app owner' || lower === 'owner' || lower === 'founder') {
+    return 0;
+  }
   if (
     lower === 'chairman / bod' ||
     lower === 'chairman/bod' ||
     lower.includes('chairman') ||
     lower === 'bod'
   ) {
-    return 0;
+    return 1;
   }
   if (lower === 'admin' || lower.startsWith('admin ')) {
-    return 1;
+    return 2;
   }
   if (
     lower === 'official member' ||
     lower === 'official' ||
     lower === 'member'
   ) {
-    return 2;
-  }
-  if (lower === 'aspirant') {
     return 3;
   }
-  return 4;
+  if (lower === 'aspirant') {
+    return 4;
+  }
+  return 5;
 }
 
 export function isAspirantRole(role?: string | null): boolean {

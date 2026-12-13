@@ -314,7 +314,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["Chairman / BOD", "Admin"],
+          "enum": ["App Owner", "Chairman / BOD", "Admin"],
           "description": "Admin permission tier."
         },
         "addedByUid": {

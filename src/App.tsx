@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Sun,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { AdminAuthScreen } from './components/AdminAuthScreen';
@@ -42,8 +43,16 @@ import {
   TambikeTrackerView,
 } from './components/TambikeTrackerView';
 import { useAppUpdater } from './hooks/useAppUpdater';
-import { todayIsoDate, useAttendanceStore } from './store/useAttendanceStore';
+import {
+  FOUNDING_OWNER_EMAIL,
+  todayIsoDate,
+  useAttendanceStore,
+} from './store/useAttendanceStore';
 import type { AttendanceRecord, Session } from './types/attendance';
+import {
+  setFallbackBackHandler,
+  useBackButtonHandler,
+} from './utils/backNavigation';
 import {
   clearCachedAccessToken,
   googleSignIn,
@@ -120,6 +129,13 @@ function AppWorkspace({
     primaryPoint: null,
     extraPoints: [],
   });
+  const [fullViewOverride, setFullViewOverride] = useState(false);
+
+  useEffect(() => {
+    if (store.isOnline) {
+      setFullViewOverride(false);
+    }
+  }, [store.isOnline]);
 
   useEffect(() => {
     const handleQuota = () => {
@@ -343,6 +359,60 @@ function AppWorkspace({
     void store.refreshCurrentLocation(false);
   }, [store.refreshCurrentLocation]);
 
+  useBackButtonHandler(sheetsModalOpen, handleCloseSheetsModal);
+  useBackButtonHandler(mapModalState.isOpen, handleCloseMapModal);
+
+  const isOfflineAutoScanOnly =
+    !store.isOnline && store.settings.scanOnlyWhenOffline && !fullViewOverride;
+  const isScanOnlyMode =
+    store.settings.manualScanOnlyMode || isOfflineAutoScanOnly;
+
+  const isAuthenticatedWorkspace = Boolean(
+    store.authReady && store.user && store.accessStatus === 'approved'
+  );
+
+  useEffect(() => {
+    setFallbackBackHandler(() => {
+      if (!isAuthenticatedWorkspace) return false;
+      if (store.settings.manualScanOnlyMode) {
+        store.updateSettings({ manualScanOnlyMode: false });
+        return true;
+      }
+      if (!isScanOnlyMode && activeTab !== 'members') {
+        setActiveTab('members');
+        return true;
+      }
+      return false;
+    });
+    return () => setFallbackBackHandler(null);
+  }, [
+    activeTab,
+    isAuthenticatedWorkspace,
+    isScanOnlyMode,
+    store.settings.manualScanOnlyMode,
+    store.updateSettings,
+  ]);
+
+  const handleToggleScanOnlyMode = useCallback(() => {
+    if (isScanOnlyMode) {
+      if (store.settings.manualScanOnlyMode) {
+        store.updateSettings({ manualScanOnlyMode: false });
+      } else {
+        setFullViewOverride(true);
+      }
+    } else if (!store.isOnline && store.settings.scanOnlyWhenOffline) {
+      setFullViewOverride(false);
+    } else {
+      store.updateSettings({ manualScanOnlyMode: true });
+    }
+  }, [
+    isScanOnlyMode,
+    store.isOnline,
+    store.settings.manualScanOnlyMode,
+    store.settings.scanOnlyWhenOffline,
+    store.updateSettings,
+  ]);
+
   if (!store.authReady || !store.user || store.accessStatus !== 'approved') {
     return (
       <AdminAuthScreen
@@ -428,141 +498,163 @@ function AppWorkspace({
         </div>
       )}
 
-      <OfflineIndicator
-        pendingCount={store.pendingScans.length}
-        isFlushing={store.isFlushingQueue}
-        onSyncNow={store.flushPendingScans}
-      />
+      {!isScanOnlyMode && (
+        <OfflineIndicator
+          pendingCount={store.pendingScans.length}
+          isFlushing={store.isFlushingQueue}
+          onSyncNow={store.flushPendingScans}
+        />
+      )}
 
       {/* Desktop Navigation Rail */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
-        <div className="h-16 px-4 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800">
-          <div className="w-12 h-9 rounded-lg overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
-            <img
-              src={BOS_LOGO_URL}
-              alt="Boys of Samu"
-              className="w-full h-full object-contain"
-            />
+      {!isScanOnlyMode && (
+        <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
+          <div className="h-16 px-4 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="w-12 h-9 rounded-lg overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+              <img
+                src={BOS_LOGO_URL}
+                alt="Boys of Samu"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="block text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+                Boys of Samu
+              </span>
+              <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                QR Tracker
+              </span>
+            </div>
           </div>
-          <div className="min-w-0">
-            <span className="block text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
-              Boys of Samu
-            </span>
-            <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-              QR Tracker
-            </span>
-          </div>
-        </div>
 
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="flex-1 text-left">{item.label}</span>
-                {item.badge !== undefined && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold font-mono tabular-nums">
-                    {item.badge}
+          <nav className="flex-1 p-3 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="flex-1 text-left">{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold font-mono tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                {store.settings.groupName}
+              </p>
+              <p className="mt-0.5 font-mono tabular-nums">
+                {store.members.length} members · {store.sessions.length} sessions
+              </p>
+              {(() => {
+                const emailLower = (store.user?.email ?? '').trim().toLowerCase();
+                const roleLabel =
+                  store.approvedAdmins.find((a) => a.email === emailLower)?.role ??
+                  (emailLower === FOUNDING_OWNER_EMAIL ? 'App Owner' : undefined);
+                return (
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {roleLabel ? `${roleLabel} · ` : ''}
+                    {store.user?.email}
+                  </p>
+                );
+              })()}
+            </div>
+            <PWAInstallButton variant="card" />
+          </div>
+        </aside>
+      )}
+
+      {/* Scan-Only Mode Dedicated Top Bar */}
+      {isScanOnlyMode ? (
+        <header className="sticky top-0 z-30 pt-safe bg-slate-950 text-white border-b border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+              <img
+                src={BOS_LOGO_URL}
+                alt="Boys of Samu"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm sm:text-base font-extrabold tracking-tight truncate">
+                  Scan-Only Mode
+                </span>
+                {!store.isOnline && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold shrink-0">
+                    <WifiOff className="w-3 h-3" />
+                    <span>No Mobile Data</span>
                   </span>
                 )}
+              </div>
+              <p className="text-[11px] text-slate-400 truncate">
+                {!store.isOnline
+                  ? `Offline roster ready (${store.members.length} members)${
+                      store.pendingScans.length > 0
+                        ? ` · ${store.pendingScans.length} queued`
+                        : ''
+                    }`
+                  : store.pendingScans.length > 0
+                    ? `${store.pendingScans.length} scan(s) queued for sync`
+                    : 'Focused QR scanner active'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {store.isOnline && store.pendingScans.length > 0 && (
+              <button
+                type="button"
+                disabled={store.isFlushingQueue}
+                onClick={() => void store.flushPendingScans()}
+                className="min-h-[38px] px-3 rounded-xl bg-teal-700 hover:bg-teal-600 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                {store.isFlushingQueue ? 'Syncing...' : `Sync (${store.pendingScans.length})`}
               </button>
-            );
-          })}
-        </nav>
-
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            <p className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-              {store.settings.groupName}
-            </p>
-            <p className="mt-0.5 font-mono tabular-nums">
-              {store.members.length} members · {store.sessions.length} sessions
-            </p>
-            <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-              {store.user.email}
-            </p>
-          </div>
-          <PWAInstallButton variant="card" />
-        </div>
-      </aside>
-
-      {/* Mobile Compact Top App Bar (52px height) */}
-      <header className="md:hidden sticky top-0 z-30 h-[52px] pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
-            <img
-              src={BOS_LOGO_URL}
-              alt="Boys of Samu"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
-            {pageTitles[activeTab]}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <PWAInstallButton variant="compact" />
-          <button
-            type="button"
-            onClick={() =>
-              store.updateSettings({
-                theme: store.settings.theme === 'dark' ? 'light' : 'dark',
-              })
-            }
-            aria-label="Toggle dark mode"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            {store.settings.theme === 'dark' ? (
-              <Sun className="w-4 h-4" />
-            ) : (
-              <Moon className="w-4 h-4" />
             )}
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content Workspace */}
-      <div className="flex-1 md:pl-64 flex flex-col min-w-0">
-        {/* Desktop Top Title Bar */}
-        <div className="hidden md:flex h-16 px-8 items-center justify-between gap-8 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white truncate">
-            {pageTitles[activeTab]}
-          </h1>
-          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                openGoogleSheets(
-                  activeTab === 'members'
-                    ? 'import-roster'
-                    : activeTab === 'tambikes'
-                      ? 'sync-tambike-monthly'
-                      : 'sync-session'
-                )
-              }
-              className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              onClick={handleToggleScanOnlyMode}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                {store.settings.appsScriptUrl ||
-                store.settings.linkedSheetUrl ||
-                !needsGoogleAuth
-                  ? 'Google Sheets'
-                  : 'Link Google Sheet'}
-              </span>
+              {store.settings.manualScanOnlyMode ? 'Exit Scan-Only' : 'Full App'}
             </button>
+          </div>
+        </header>
+      ) : (
+        /* Mobile Compact Top App Bar (52px height) */
+        <header className="md:hidden sticky top-0 z-30 h-[52px] pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-7 rounded-md overflow-hidden bg-black border border-slate-800 flex items-center justify-center shrink-0 p-0.5">
+              <img
+                src={BOS_LOGO_URL}
+                alt="Boys of Samu"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+              {pageTitles[activeTab]}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton variant="compact" />
             <button
               type="button"
               onClick={() =>
@@ -570,8 +662,8 @@ function AppWorkspace({
                   theme: store.settings.theme === 'dark' ? 'light' : 'dark',
                 })
               }
-              aria-label="Toggle color theme"
-              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              aria-label="Toggle dark mode"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               {store.settings.theme === 'dark' ? (
                 <Sun className="w-4 h-4" />
@@ -579,26 +671,88 @@ function AppWorkspace({
                 <Moon className="w-4 h-4" />
               )}
             </button>
-            {activeTab !== 'scan' && (
+          </div>
+        </header>
+      )}
+
+      {/* Main Content Workspace */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${
+          isScanOnlyMode ? '' : 'md:pl-64'
+        }`}
+      >
+        {/* Desktop Top Title Bar */}
+        {!isScanOnlyMode && (
+          <div className="hidden md:flex h-16 px-8 items-center justify-between gap-8 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white truncate">
+              {pageTitles[activeTab]}
+            </h1>
+            <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
-                onClick={() => setActiveTab('scan')}
-                className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                onClick={() =>
+                  openGoogleSheets(
+                    activeTab === 'members'
+                      ? 'import-roster'
+                      : activeTab === 'tambikes'
+                        ? 'sync-tambike-monthly'
+                        : 'sync-session'
+                  )
+                }
+                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
               >
-                <ScanLine className="w-4 h-4" />
-                <span>Open Scanner</span>
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>
+                  {store.settings.appsScriptUrl ||
+                  store.settings.linkedSheetUrl ||
+                  !needsGoogleAuth
+                    ? 'Google Sheets'
+                    : 'Link Google Sheet'}
+                </span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() =>
+                  store.updateSettings({
+                    theme: store.settings.theme === 'dark' ? 'light' : 'dark',
+                  })
+                }
+                aria-label="Toggle color theme"
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {store.settings.theme === 'dark' ? (
+                  <Sun className="w-4 h-4" />
+                ) : (
+                  <Moon className="w-4 h-4" />
+                )}
+              </button>
+              {activeTab !== 'scan' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scan')}
+                  className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  <span>Open Scanner</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
-        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 md:p-8 pb-24 md:pb-10">
-          <AppUpdateBanner
-            updater={updater}
-            onInstallUpdate={() => void installUpdate()}
-            onDismiss={dismissUpdate}
-          />
-          {activeTab === 'members' && (
+        <main
+          className={`flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 md:p-8 ${
+            isScanOnlyMode ? 'pb-8' : 'pb-24 md:pb-10'
+          }`}
+        >
+          {!isScanOnlyMode && (
+            <AppUpdateBanner
+              updater={updater}
+              onInstallUpdate={() => void installUpdate()}
+              onDismiss={dismissUpdate}
+            />
+          )}
+          {!isScanOnlyMode && activeTab === 'members' && (
             <MembersView
               members={store.members}
               sessions={store.sessions}
@@ -617,7 +771,7 @@ function AppWorkspace({
             />
           )}
 
-          {activeTab === 'scan' && (
+          {(isScanOnlyMode || activeTab === 'scan') && (
             <ScannerView
               members={store.members}
               sessions={store.sessions}
@@ -650,12 +804,14 @@ function AppWorkspace({
               }
               onRefreshLocation={store.refreshCurrentLocation}
               onOpenLocationMap={handleOpenLocationMap}
+              isScanOnlyMode={isScanOnlyMode}
+              onToggleScanOnlyMode={handleToggleScanOnlyMode}
               onGoToMembers={() => setActiveTab('members')}
               onGoToLogs={() => setActiveTab('logs')}
             />
           )}
 
-          {activeTab === 'logs' && (
+          {!isScanOnlyMode && activeTab === 'logs' && (
             <LogsView
               members={store.members}
               sessions={store.sessions}
@@ -674,7 +830,7 @@ function AppWorkspace({
             />
           )}
 
-          {activeTab === 'tambikes' && (
+          {!isScanOnlyMode && activeTab === 'tambikes' && (
             <TambikeTrackerView
               members={store.members}
               sessions={store.sessions}
@@ -686,7 +842,7 @@ function AppWorkspace({
             />
           )}
 
-          {activeTab === 'setup' && (
+          {!isScanOnlyMode && activeTab === 'setup' && (
             <SetupView
               currentUser={store.user}
               approvedAdmins={store.approvedAdmins}
@@ -762,44 +918,46 @@ function AppWorkspace({
       />
 
       {/* Android Mobile Fixed Bottom Tab Bar (60px height) */}
-      <nav
-        aria-label="Primary navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
-      >
-        <div className="grid grid-cols-5 h-[60px]">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-teal-700 dark:text-teal-400'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <div className="relative">
-                  <Icon
-                    className="w-[21px] h-[21px]"
-                    strokeWidth={isActive ? 2.4 : 1.9}
-                  />
-                  {item.badge !== undefined && (
-                    <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center font-mono tabular-nums">
-                      {item.badge}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[10px] sm:text-[11px] font-semibold tracking-tight whitespace-nowrap">
-                  {item.mobileLabel}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {!isScanOnlyMode && (
+        <nav
+          aria-label="Primary navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+        >
+          <div className="grid grid-cols-5 h-[60px]">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-teal-700 dark:text-teal-400'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon
+                      className="w-[21px] h-[21px]"
+                      strokeWidth={isActive ? 2.4 : 1.9}
+                    />
+                    {item.badge !== undefined && (
+                      <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center font-mono tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] sm:text-[11px] font-semibold tracking-tight whitespace-nowrap">
+                    {item.mobileLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }
@@ -817,6 +975,11 @@ export default function App() {
   const handleOpenPermissionsSetup = useCallback(() => {
     setPermissionsReady(false);
   }, []);
+
+  useBackButtonHandler(
+    !permissionsReady && hasCompletedPermissionsOnboarding(),
+    handleCompletePermissions
+  );
 
   if (!permissionsReady) {
     return <StartupPermissionsScreen onContinue={handleCompletePermissions} />;

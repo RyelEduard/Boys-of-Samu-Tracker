@@ -41,6 +41,7 @@ import {
   triggerScanFeedback,
 } from '../utils/feedback';
 import { formatAccuracyMeters, formatLocationLabel } from '../utils/location';
+import { useBackButtonHandler } from '../utils/backNavigation';
 import { decodeQrFromImageFile, parseQrPayload } from '../utils/qr';
 import {
   ASPIRANT_TARGET_TAMBIKES,
@@ -102,6 +103,8 @@ interface ScannerViewProps {
     accuracy?: number;
     locationName?: string;
   }) => void;
+  isScanOnlyMode?: boolean;
+  onToggleScanOnlyMode?: () => void;
   onGoToMembers: () => void;
   onGoToLogs: () => void;
 }
@@ -128,6 +131,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   onToggleLocation,
   onRefreshLocation,
   onOpenLocationMap,
+  isScanOnlyMode = false,
+  onToggleScanOnlyMode,
   onGoToMembers,
   onGoToLogs,
 }) => {
@@ -175,6 +180,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   const [showManualSheet, setShowManualSheet] = useState(false);
   const [manualSearch, setManualSearch] = useState('');
+
+  useBackButtonHandler(showManualSheet, () => setShowManualSheet(false));
+  useBackButtonHandler(showNewSession, () => setShowNewSession(false));
 
   const showUndoToastForCheckIn = useCallback(
     (next: {
@@ -667,14 +675,28 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 {absentCount}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onGoToLogs}
-              className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ClipboardList className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-              <span>Attendance Log</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {!isScanOnlyMode && (
+                <button
+                  type="button"
+                  onClick={onGoToLogs}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ClipboardList className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                  <span>Attendance Log</span>
+                </button>
+              )}
+              {!isScanOnlyMode && onToggleScanOnlyMode && (
+                <button
+                  type="button"
+                  onClick={onToggleScanOnlyMode}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4 text-teal-400 shrink-0" />
+                  <span>Scan-Only</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -882,7 +904,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         </form>
       )}
 
-      {members.length === 0 && (
+      {members.length === 0 && !isScanOnlyMode && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-sm text-slate-600 dark:text-slate-300">
             Your group roster is currently empty. Add members first so their QR passes can be recognized.

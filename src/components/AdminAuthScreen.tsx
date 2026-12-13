@@ -85,7 +85,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
               This account is not on the <strong>Boys of Samu Approved Admins</strong> allowlist yet.
             </p>
             <p>
-              Ask the Chairman / BOD or an existing approved admin to add{' '}
+              Ask the App Owner, Chairman / BOD, or an existing approved admin to add{' '}
               <span className="font-mono font-semibold text-slate-900 dark:text-white">
                 {user.email}
               </span>{' '}
@@ -272,7 +272,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="e.g. Chairman Eduard"
+                placeholder="e.g. Officer Name"
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
               />
             </div>

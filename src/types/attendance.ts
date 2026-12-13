@@ -92,6 +92,8 @@ export interface AppSettings {
   locationEnabled: boolean;
   theme: 'light' | 'dark';
   duplicateScanMode: DuplicateScanMode;
+  scanOnlyWhenOffline: boolean;
+  manualScanOnlyMode: boolean;
   linkedSheetId?: string;
   linkedSheetTitle?: string;
   linkedSheetUrl?: string;
@@ -101,7 +103,7 @@ export interface AppSettings {
 export interface ApprovedAdmin {
   email: string;
   name: string;
-  role: 'Chairman / BOD' | 'Admin';
+  role: 'App Owner' | 'Chairman / BOD' | 'Admin';
   addedByUid?: string;
   createdAt: string;
   updatedAt?: string;

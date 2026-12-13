@@ -15,6 +15,7 @@ import {
 import { formatEventLabel } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
 import { formatLocationLabel } from '../utils/location';
+import { useBackButtonHandler } from '../utils/backNavigation';
 import {
   ASPIRANT_TARGET_TAMBIKES,
   getAspirantTambikeCount,
@@ -55,6 +56,8 @@ export const LogsView: React.FC<LogsViewProps> = ({
   const [search, setSearch] = useState('');
   const [showNewSession, setShowNewSession] = useState(false);
   const [newSessionName, setNewSessionName] = useState('');
+
+  useBackButtonHandler(showNewSession, () => setShowNewSession(false));
 
   const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);
   const recordByMemberId = new Map<string, AttendanceRecord>();

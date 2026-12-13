@@ -20,6 +20,7 @@ import {
   renderQrDataUrl,
   sanitizeFilename,
 } from '../utils/qr';
+import { useBackButtonHandler } from '../utils/backNavigation';
 import {
   ASPIRANT_TARGET_TAMBIKES,
   DEFAULT_MEMBER_ROLE,
@@ -105,6 +106,11 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
   const selectedMember = members.find((m) => m.id === selectedMemberId) ?? null;
   const historyMember = members.find((m) => m.id === historyMemberId) ?? null;
+
+  useBackButtonHandler(showAddModal, () => setShowAddModal(false));
+  useBackButtonHandler(showBulkModal, () => setShowBulkModal(false));
+  useBackButtonHandler(Boolean(selectedMember), () => setSelectedMemberId(null));
+  useBackButtonHandler(Boolean(historyMember), () => setHistoryMemberId(null));
 
   const filteredMembers = members.filter((m) => {
     const q = search.trim().toLowerCase();

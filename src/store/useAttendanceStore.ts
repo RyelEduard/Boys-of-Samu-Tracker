@@ -43,6 +43,11 @@ import {
   reverseGeocodeCoordinates,
 } from '../utils/location';
 import {
+  clearOfflineSnapshot,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+} from '../utils/offlineCache';
+import {
   ASPIRANT_TARGET_TAMBIKES,
   DEFAULT_MEMBER_ROLE,
   getAspirantTambikeCount,
@@ -66,6 +71,8 @@ interface DevicePrefs {
   locationEnabled: boolean;
   theme: 'light' | 'dark';
   duplicateScanMode: DuplicateScanMode;
+  scanOnlyWhenOffline: boolean;
+  manualScanOnlyMode: boolean;
   linkedSheetId?: string;
   linkedSheetTitle?: string;
   linkedSheetUrl?: string;
@@ -151,6 +158,8 @@ function loadDevicePrefs(): DevicePrefs {
         locationEnabled: true,
         theme: 'light',
         duplicateScanMode: 'block-session',
+        scanOnlyWhenOffline: true,
+        manualScanOnlyMode: false,
       };
     }
     const parsed = JSON.parse(raw) as Partial<DevicePrefs>;
@@ -166,6 +175,8 @@ function loadDevicePrefs(): DevicePrefs {
       locationEnabled: parsed.locationEnabled ?? true,
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
       duplicateScanMode,
+      scanOnlyWhenOffline: parsed.scanOnlyWhenOffline ?? true,
+      manualScanOnlyMode: parsed.manualScanOnlyMode ?? false,
       linkedSheetId: parsed.linkedSheetId,
       linkedSheetTitle: parsed.linkedSheetTitle,
       linkedSheetUrl: parsed.linkedSheetUrl,
@@ -179,6 +190,8 @@ function loadDevicePrefs(): DevicePrefs {
       locationEnabled: true,
       theme: 'light',
       duplicateScanMode: 'block-session',
+      scanOnlyWhenOffline: true,
+      manualScanOnlyMode: false,
     };
   }
 }
@@ -362,7 +375,7 @@ export function useAttendanceStore() {
     return unsub;
   }, []);
 
-  // Verify Approved Admins allowlist status for signed-in user
+  // Verify Approved Admins allowlist status (with offline cache fallback when mobile data is off)
   useEffect(() => {
     if (!authReady || !user) return;
 
@@ -378,7 +391,26 @@ export function useAttendanceStore() {
       return;
     }
 
+    const offlineSnap = loadOfflineSnapshot();
+    if (offlineSnap && offlineSnap.approvedEmail === emailLower) {
+      setRawMembers((prev) => (prev.length > 0 ? prev : offlineSnap.members));
+      setFirestoreSessions((prev) =>
+        prev.length > 0 ? prev : offlineSnap.sessions
+      );
+      if (offlineSnap.groupName) {
+        setCloudGroupName(offlineSnap.groupName);
+      }
+      if (offlineSnap.members.length > 0) {
+        setMembersLoaded(true);
+      }
+    }
+
     if (emailLower === FOUNDING_OWNER_EMAIL) {
+      setAccessStatus('approved');
+      return;
+    }
+
+    if (!isOnline && offlineSnap && offlineSnap.approvedEmail === emailLower) {
       setAccessStatus('approved');
       return;
     }
@@ -389,6 +421,8 @@ export function useAttendanceStore() {
       selfRef,
       (snap) => {
         if (snap.exists()) {
+          setAccessStatus('approved');
+        } else if (!isOnline && offlineSnap && offlineSnap.approvedEmail === emailLower) {
           setAccessStatus('approved');
         } else {
           setAccessStatus('unauthorized');
@@ -401,12 +435,16 @@ export function useAttendanceStore() {
         }
       },
       () => {
-        setAccessStatus('unauthorized');
+        if (!isOnline && offlineSnap && offlineSnap.approvedEmail === emailLower) {
+          setAccessStatus('approved');
+        } else {
+          setAccessStatus('unauthorized');
+        }
       }
     );
 
     return () => unsubSelf();
-  }, [authReady, user, authRefreshNonce]);
+  }, [authReady, user, authRefreshNonce, isOnline]);
 
   // Attach real-time Firestore listeners once authenticated and approved
   useEffect(() => {
@@ -415,17 +453,32 @@ export function useAttendanceStore() {
     }
 
     const emailLower = (user.email ?? '').trim().toLowerCase();
-    if (emailLower === FOUNDING_OWNER_EMAIL) {
+    if (emailLower === FOUNDING_OWNER_EMAIL && isOnline) {
       const ownerDocRef = doc(db, 'approvedAdmins', FOUNDING_OWNER_EMAIL);
       getDoc(ownerDocRef)
         .then((snap) => {
+          const ownerLabel = user.displayName?.trim() || 'App Owner';
           if (!snap.exists()) {
             return setDoc(ownerDocRef, {
               email: FOUNDING_OWNER_EMAIL,
-              name: user.displayName?.trim() || 'Chairman / Owner',
-              role: 'Chairman / BOD',
+              name: ownerLabel,
+              role: 'App Owner',
               addedByUid: user.uid,
               createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          const existingData = snap.data();
+          if (
+            existingData?.role !== 'App Owner' ||
+            existingData?.name === 'Chairman / Owner'
+          ) {
+            return updateDoc(ownerDocRef, {
+              name:
+                existingData?.name && existingData.name !== 'Chairman / Owner'
+                  ? existingData.name
+                  : ownerLabel,
+              role: 'App Owner',
               updatedAt: serverTimestamp(),
             });
           }
@@ -611,10 +664,15 @@ export function useAttendanceStore() {
       (snap) => {
         const list: ApprovedAdmin[] = snap.docs.map((d) => {
           const data = d.data();
+          const docEmail = String(data.email ?? d.id).toLowerCase();
           const role: ApprovedAdmin['role'] =
-            data.role === 'Chairman / BOD' ? 'Chairman / BOD' : 'Admin';
+            docEmail === FOUNDING_OWNER_EMAIL || data.role === 'App Owner'
+              ? 'App Owner'
+              : data.role === 'Chairman / BOD'
+                ? 'Chairman / BOD'
+                : 'Admin';
           return {
-            email: String(data.email ?? d.id).toLowerCase(),
+            email: docEmail,
             name: String(data.name ?? d.id),
             role,
             addedByUid: data.addedByUid ? String(data.addedByUid) : undefined,
@@ -636,7 +694,29 @@ export function useAttendanceStore() {
       unsubSettings();
       unsubAdmins();
     };
-  }, [accessStatus, authReady, user]);
+  }, [accessStatus, authReady, isOnline, user]);
+
+  // Persist lightweight offline snapshot whenever roster/sessions sync so Scan-Only Mode works without mobile data
+  useEffect(() => {
+    if (!user || accessStatus !== 'approved' || !membersLoaded) return;
+    const emailLower = (user.email ?? '').trim().toLowerCase();
+    if (!emailLower) return;
+    saveOfflineSnapshot({
+      approvedEmail: emailLower,
+      uid: user.uid,
+      groupName: cloudGroupName,
+      members: rawMembers,
+      sessions: firestoreSessions,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [
+    accessStatus,
+    cloudGroupName,
+    firestoreSessions,
+    membersLoaded,
+    rawMembers,
+    user,
+  ]);
 
   // Hierarchy-sorted member roster: Chairman/BOD -> Admin -> Official Member -> Aspirant
   const members = useMemo(
@@ -744,6 +824,8 @@ export function useAttendanceStore() {
       locationEnabled: devicePrefs.locationEnabled,
       theme: devicePrefs.theme,
       duplicateScanMode: devicePrefs.duplicateScanMode,
+      scanOnlyWhenOffline: devicePrefs.scanOnlyWhenOffline,
+      manualScanOnlyMode: devicePrefs.manualScanOnlyMode,
       linkedSheetId:
         cloudSheetSettings.linkedSheetId !== undefined
           ? cloudSheetSettings.linkedSheetId
@@ -1780,6 +1862,8 @@ export function useAttendanceStore() {
         patch.locationEnabled !== undefined ||
         patch.theme !== undefined ||
         patch.duplicateScanMode !== undefined ||
+        patch.scanOnlyWhenOffline !== undefined ||
+        patch.manualScanOnlyMode !== undefined ||
         patch.linkedSheetId !== undefined ||
         patch.linkedSheetTitle !== undefined ||
         patch.linkedSheetUrl !== undefined ||
@@ -1793,6 +1877,10 @@ export function useAttendanceStore() {
           locationEnabled: patch.locationEnabled ?? prev.locationEnabled,
           theme: patch.theme ?? prev.theme,
           duplicateScanMode: patch.duplicateScanMode ?? prev.duplicateScanMode,
+          scanOnlyWhenOffline:
+            patch.scanOnlyWhenOffline ?? prev.scanOnlyWhenOffline,
+          manualScanOnlyMode:
+            patch.manualScanOnlyMode ?? prev.manualScanOnlyMode,
           linkedSheetId:
             patch.linkedSheetId !== undefined ? patch.linkedSheetId : prev.linkedSheetId,
           linkedSheetTitle:
@@ -1934,6 +2022,8 @@ export function useAttendanceStore() {
 
   const signOutAdmin = useCallback(async () => {
     clearCachedAccessToken();
+    clearOfflineSnapshot();
+    setDevicePrefs((prev) => ({ ...prev, manualScanOnlyMode: false }));
     await auth.signOut();
   }, []);
 
@@ -1949,7 +2039,7 @@ export function useAttendanceStore() {
     async (input: {
       email: string;
       name: string;
-      role: 'Chairman / BOD' | 'Admin';
+      role: 'App Owner' | 'Chairman / BOD' | 'Admin';
     }): Promise<{ ok: boolean; error?: string }> => {
       if (!user) return { ok: false, error: 'Sign in required.' };
       const cleanEmail = input.email.trim().toLowerCase();
@@ -2245,6 +2335,7 @@ export function useAttendanceStore() {
   return {
     user,
     setUser,
+    isOnline,
     authReady,
     accessStatus,
     approvedAdmins,

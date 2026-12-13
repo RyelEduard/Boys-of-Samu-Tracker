@@ -52,7 +52,10 @@ service cloud.firestore {
         data.name is string &&
         data.name.size() >= 1 &&
         data.name.size() <= 120 &&
-        data.role in ['Chairman / BOD', 'Admin'] &&
+        (
+          data.role in ['Chairman / BOD', 'Admin'] ||
+          (data.role == 'App Owner' && adminEmail == 'moreno.eduard13@gmail.com')
+        ) &&
         isValidId(data.addedByUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
