@@ -410,8 +410,12 @@ export function useAttendanceStore() {
       return;
     }
 
-    if (!isOnline && offlineSnap && offlineSnap.approvedEmail === emailLower) {
-      setAccessStatus('approved');
+    if (!isOnline) {
+      if (offlineSnap && offlineSnap.approvedEmail === emailLower) {
+        setAccessStatus('approved');
+      } else {
+        setAccessStatus('unauthorized');
+      }
       return;
     }
 
@@ -446,9 +450,9 @@ export function useAttendanceStore() {
     return () => unsubSelf();
   }, [authReady, user, authRefreshNonce, isOnline]);
 
-  // Attach real-time Firestore listeners once authenticated and approved
+  // Attach real-time Firestore listeners once authenticated, approved, and online
   useEffect(() => {
-    if (!authReady || !user || accessStatus !== 'approved') {
+    if (!authReady || !user || accessStatus !== 'approved' || !isOnline) {
       return;
     }
 
@@ -539,7 +543,9 @@ export function useAttendanceStore() {
         setMembersLoaded(true);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'members');
+        if (!isWeakOrOfflineError(err)) {
+          handleFirestoreError(err, OperationType.LIST, 'members');
+        }
       }
     );
 
@@ -578,7 +584,9 @@ export function useAttendanceStore() {
         setFirestoreSessions(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'sessions');
+        if (!isWeakOrOfflineError(err)) {
+          handleFirestoreError(err, OperationType.LIST, 'sessions');
+        }
       }
     );
 
@@ -624,7 +632,9 @@ export function useAttendanceStore() {
         setAttendanceLoaded(true);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'attendance');
+        if (!isWeakOrOfflineError(err)) {
+          handleFirestoreError(err, OperationType.LIST, 'attendance');
+        }
       }
     );
 
@@ -649,7 +659,9 @@ export function useAttendanceStore() {
         }
       },
       (err) => {
-        handleFirestoreError(err, OperationType.GET, 'settings/group');
+        if (!isWeakOrOfflineError(err)) {
+          handleFirestoreError(err, OperationType.GET, 'settings/group');
+        }
       }
     );
 
@@ -683,7 +695,9 @@ export function useAttendanceStore() {
         setApprovedAdmins(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'approvedAdmins');
+        if (!isWeakOrOfflineError(err)) {
+          handleFirestoreError(err, OperationType.LIST, 'approvedAdmins');
+        }
       }
     );
 
