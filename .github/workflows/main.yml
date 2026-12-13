@@ -39,6 +39,7 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
           (cd dist && zip -r ../dist.zip .)
+          sha256sum dist.zip | awk '{print $1}' > dist.zip.sha256
 
       - name: Wrap with Capacitor & build APK
         run: |
@@ -333,12 +334,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
+          DIST_SHA256="$(cat dist.zip.sha256)"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist.zip android/app/build/outputs/apk/debug/*.apk --clobber
+            gh release upload "$TAG" dist.zip dist.zip.sha256 android/app/build/outputs/apk/debug/*.apk --clobber
           else
-            gh release create "$TAG" dist.zip android/app/build/outputs/apk/debug/*.apk \
+            gh release create "$TAG" dist.zip dist.zip.sha256 android/app/build/outputs/apk/debug/*.apk \
               --title "Boys of Samu Tracker $TAG" \
-              --notes "Boys of Samu in-app OTA bundle (dist.zip) and Android APK build #${{ github.run_number }}."
+              --notes "Boys of Samu in-app OTA bundle (dist.zip) and Android APK build #${{ github.run_number }}.\n\nSHA256: $DIST_SHA256"
           fi
 
       - name: Upload APK artifact

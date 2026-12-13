@@ -20,6 +20,7 @@ export interface AppUpdaterState {
   status: AppUpdateStatus;
   availableVersion?: string;
   downloadUrl?: string;
+  checksum?: string;
   releaseUrl?: string;
   releaseNotes?: string;
   downloadPercent: number;
@@ -213,6 +214,7 @@ export function initAppUpdater(): void {
 
 interface GitHubReleaseAsset {
   name?: string;
+  digest?: string;
   browser_download_url?: string;
 }
 
@@ -221,6 +223,45 @@ interface GitHubReleasePayload {
   body?: string;
   html_url?: string;
   assets?: GitHubReleaseAsset[];
+}
+
+function extractSha256Hex(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const match = raw.trim().match(/(?:^|sha-?256[:\s`]+)([a-f0-9]{64})\b/i);
+  if (match?.[1]) return match[1].toLowerCase();
+  const plain = raw.trim().match(/^([a-f0-9]{64})$/i);
+  return plain?.[1]?.toLowerCase();
+}
+
+async function resolveReleaseBundleChecksum(
+  release: GitHubReleasePayload,
+  bundleAsset: GitHubReleaseAsset
+): Promise<string | undefined> {
+  const fromDigest = extractSha256Hex(bundleAsset.digest);
+  if (fromDigest) return fromDigest;
+
+  const fromNotes = extractSha256Hex(release.body);
+  if (fromNotes) return fromNotes;
+
+  const shaAsset = release.assets?.find(
+    (asset) =>
+      asset.name === 'dist.zip.sha256' &&
+      typeof asset.browser_download_url === 'string'
+  );
+  if (shaAsset?.browser_download_url) {
+    try {
+      const res = await fetch(shaAsset.browser_download_url, { cache: 'no-store' });
+      if (res.ok) {
+        const text = await res.text();
+        const parsed = extractSha256Hex(text);
+        if (parsed) return parsed;
+      }
+    } catch {
+      // ignore fallback checksum fetch errors
+    }
+  }
+
+  return undefined;
 }
 
 export async function checkForAppUpdate(manual = true): Promise<void> {
@@ -336,10 +377,12 @@ export async function checkForAppUpdate(manual = true): Promise<void> {
     const isNewer = compareSemver(latestVersion, state.currentVersion) > 0;
 
     if (isNewer) {
+      const checksum = await resolveReleaseBundleChecksum(release, bundleAsset);
       setState({
         status: 'available',
         availableVersion: latestVersion,
         downloadUrl: bundleAsset.browser_download_url,
+        checksum,
         releaseUrl: release.html_url,
         releaseNotes: release.body?.trim() || undefined,
         dismissedVersion: undefined,
@@ -350,6 +393,7 @@ export async function checkForAppUpdate(manual = true): Promise<void> {
         status: manual ? 'up-to-date' : 'idle',
         availableVersion: undefined,
         downloadUrl: undefined,
+        checksum: undefined,
         lastCheckedAt: new Date().toISOString(),
       });
     }
@@ -413,9 +457,20 @@ export async function installAppUpdate(): Promise<void> {
       }
     );
 
+    if (!state.checksum) {
+      await checkForAppUpdate(true);
+    }
+
+    if (!state.downloadUrl || !state.availableVersion || !state.checksum) {
+      throw new Error(
+        'Missing SHA-256 verification checksum for this release. Install the APK directly from GitHub Releases.'
+      );
+    }
+
     const bundle = await CapacitorUpdater.download({
       url: state.downloadUrl,
       version: state.availableVersion,
+      checksum: state.checksum,
     });
 
     setState({ status: 'applying', downloadPercent: 100 });
