@@ -6,6 +6,7 @@ import {
   Coffee,
   Download,
   FileSpreadsheet,
+  MapPin,
   Plus,
   Search,
   Trash2,
@@ -13,6 +14,12 @@ import {
 } from 'lucide-react';
 import { formatEventLabel } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
+import { formatLocationLabel } from '../utils/location';
+import {
+  ASPIRANT_TARGET_TAMBIKES,
+  getAspirantTambikeCount,
+  isAspirantRole,
+} from '../utils/roles';
 import type { SheetsModalMode } from './GoogleSheetsModal';
 
 interface LogsViewProps {
@@ -27,6 +34,7 @@ interface LogsViewProps {
   onMarkManualPresent: (member: Member, sessionId: string) => Promise<unknown> | void;
   onRemoveRecord: (recordId: string) => void;
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
+  onOpenSessionMap: (session: Session, focusRecord?: AttendanceRecord) => void;
 }
 
 export const LogsView: React.FC<LogsViewProps> = ({
@@ -41,6 +49,7 @@ export const LogsView: React.FC<LogsViewProps> = ({
   onMarkManualPresent,
   onRemoveRecord,
   onOpenGoogleSheets,
+  onOpenSessionMap,
 }) => {
   const [filter, setFilter] = useState<'all' | 'present' | 'absent'>('all');
   const [search, setSearch] = useState('');
@@ -64,6 +73,16 @@ export const LogsView: React.FC<LogsViewProps> = ({
   const absentCount = Math.max(0, members.length - presentCount);
   const ratePct =
     members.length > 0 ? Math.round((presentCount / members.length) * 100) : 0;
+
+  const firstLocatedRecord = sessionRecords.find(
+    (r) => typeof r.latitude === 'number' && typeof r.longitude === 'number'
+  );
+  const sessionLocationLabel =
+    formatLocationLabel(activeSession) || formatLocationLabel(firstLocatedRecord);
+  const hasSessionMapCoords =
+    (typeof activeSession.latitude === 'number' &&
+      typeof activeSession.longitude === 'number') ||
+    Boolean(firstLocatedRecord);
 
   const circumference = 2 * Math.PI * 22;
   const dashOffset = circumference - (ratePct / 100) * circumference;
@@ -199,9 +218,28 @@ export const LogsView: React.FC<LogsViewProps> = ({
           </div>
         </div>
 
-        <p className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-          Showing <span className="font-semibold text-slate-700 dark:text-slate-200">{activeSession.name}</span> · {formatEventLabel(activeSession.eventType)} · Every roster member not scanned is automatically marked Absent below.
-        </p>
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <p>
+            Showing <span className="font-semibold text-slate-700 dark:text-slate-200">{activeSession.name}</span> · {formatEventLabel(activeSession.eventType)} · Every roster member not scanned is automatically marked Absent below.
+          </p>
+          {sessionLocationLabel && (
+            hasSessionMapCoords ? (
+              <button
+                type="button"
+                onClick={() => onOpenSessionMap(activeSession)}
+                className="min-h-[36px] px-3 rounded-lg bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-950 text-teal-800 dark:text-teal-300 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[220px]">{sessionLocationLabel}</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 shrink-0">
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span>{sessionLocationLabel}</span>
+              </span>
+            )
+          )}
+        </div>
       </div>
 
       {showNewSession && (
@@ -335,6 +373,12 @@ export const LogsView: React.FC<LogsViewProps> = ({
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {filteredMembers.map((member) => {
               const rec = recordByMemberId.get(member.id);
+              const recLocation = rec ? formatLocationLabel(rec) : '';
+              const hasRecCoords = Boolean(
+                rec &&
+                  typeof rec.latitude === 'number' &&
+                  typeof rec.longitude === 'number'
+              );
               return (
                 <li
                   key={member.id}
@@ -346,7 +390,35 @@ export const LogsView: React.FC<LogsViewProps> = ({
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {member.role}
+                      {isAspirantRole(member.role) && (
+                        <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                          {' '}
+                          ·{' '}
+                          {Math.min(
+                            getAspirantTambikeCount(member.id, sessions, records),
+                            ASPIRANT_TARGET_TAMBIKES
+                          )}
+                          /{ASPIRANT_TARGET_TAMBIKES} Tambikes
+                        </span>
+                      )}
                     </p>
+                    {recLocation && (
+                      hasRecCoords && rec ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenSessionMap(activeSession, rec)}
+                          className="mt-0.5 text-[11px] text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-1 max-w-full cursor-pointer"
+                        >
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{recLocation}</span>
+                        </button>
+                      ) : (
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 truncate max-w-full">
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{recLocation}</span>
+                        </p>
+                      )
+                    )}
                   </div>
 
                   {rec ? (
@@ -355,7 +427,7 @@ export const LogsView: React.FC<LogsViewProps> = ({
                         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
                           <span>
-                            Present
+                            {rec.pendingOffline ? 'Queued Offline' : 'Present'}
                             {(scanCountByMemberId.get(member.id) ?? 1) > 1
                               ? ` (${scanCountByMemberId.get(member.id)} scans)`
                               : ''}
@@ -372,7 +444,11 @@ export const LogsView: React.FC<LogsViewProps> = ({
                             : rec.method === 'qr-image'
                               ? 'QR Image'
                               : 'Manual'}
-                          {rec.loggedByEmail ? ` · ${rec.loggedByEmail}` : ''}
+                          {rec.pendingOffline
+                            ? ' · Pending sync'
+                            : rec.loggedByEmail
+                              ? ` · ${rec.loggedByEmail}`
+                              : ''}
                         </p>
                       </div>
                       <button

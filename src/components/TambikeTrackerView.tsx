@@ -4,12 +4,21 @@ import {
   Calendar,
   CheckCircle2,
   Coffee,
+  FileSpreadsheet,
+  MapPin,
   Search,
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
 import { todayIsoDate } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
+import { formatLocationLabel } from '../utils/location';
+import {
+  ASPIRANT_TARGET_TAMBIKES,
+  getAspirantTambikeCount,
+  getRoleRank,
+  isAspirantRole,
+} from '../utils/roles';
 
 interface TambikeTrackerViewProps {
   members: Member[];
@@ -20,6 +29,11 @@ interface TambikeTrackerViewProps {
     exempt: boolean,
     reason?: string
   ) => Promise<void> | void;
+  onSyncMonthlyToSheets: (
+    monthLabel: string,
+    summaries: MemberTambikeSummary[]
+  ) => void;
+  onOpenSessionMap: (session: Session) => void;
 }
 
 export interface MemberTambikeSummary {
@@ -34,7 +48,8 @@ export interface MemberTambikeSummary {
   isExempt: boolean;
 }
 
-function formatMonthLabel(ym: string): string {
+export function formatMonthLabel(ym: string): string {
+  if (ym === 'all') return 'All Months';
   const [y, m] = ym.split('-').map(Number);
   if (!y || !m) return ym;
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, {
@@ -145,6 +160,8 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
   sessions,
   records,
   onSetTambikeExempt,
+  onSyncMonthlyToSheets,
+  onOpenSessionMap,
 }) => {
   const currentMonth = todayIsoDate().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
@@ -220,7 +237,14 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
       if (b.currentMissedStreak !== a.currentMissedStreak) {
         return b.currentMissedStreak - a.currentMissedStreak;
       }
-      return b.monthlyAttended - a.monthlyAttended;
+      if (b.monthlyAttended !== a.monthlyAttended) {
+        return b.monthlyAttended - a.monthlyAttended;
+      }
+      const rankDiff = getRoleRank(a.member.role) - getRoleRank(b.member.role);
+      if (rankDiff !== 0) return rankDiff;
+      return a.member.name.localeCompare(b.member.name, undefined, {
+        sensitivity: 'base',
+      });
     });
   }, [exemptList, flaggedList, search, summaries, viewFilter]);
 
@@ -305,37 +329,78 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Calendar className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-            <select
-              aria-label="Filter Tambike attendance by month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-600"
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              <select
+                aria-label="Filter Tambike attendance by month"
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                <option value="all">All Months</option>
+                {availableMonths.map((ym) => (
+                  <option key={ym} value={ym}>
+                    {formatMonthLabel(ym)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onSyncMonthlyToSheets(
+                  formatMonthLabel(selectedMonth),
+                  summaries
+                )
+              }
+              disabled={members.length === 0}
+              className="min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <option value="all">All Months</option>
-              {availableMonths.map((ym) => (
-                <option key={ym} value={ym}>
-                  {formatMonthLabel(ym)}
-                </option>
-              ))}
-            </select>
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>Sync to Sheets</span>
+            </button>
           </div>
         </div>
 
         {countedTambikes.length > 0 && (
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-medium text-slate-700 dark:text-slate-300 mr-1">
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-medium text-slate-700 dark:text-slate-300">
               Recent Tambikes counted:
             </span>
-            {countedTambikes.slice(-6).map((s) => (
-              <span
-                key={s.id}
-                className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-[11px]"
-              >
-                {formatShortDate(s.date)}
-              </span>
-            ))}
+            {countedTambikes.slice(-6).map((s) => {
+              const locLabel = formatLocationLabel(s);
+              const hasCoords =
+                typeof s.latitude === 'number' && typeof s.longitude === 'number';
+              if (hasCoords) {
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => onOpenSessionMap(s)}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 text-slate-700 dark:text-slate-200 hover:text-teal-800 dark:hover:text-teal-300 font-mono text-[11px] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3 text-teal-700 dark:text-teal-400 shrink-0" />
+                    <span>{formatShortDate(s.date)}</span>
+                    {locLabel && (
+                      <span className="font-sans truncate max-w-[140px]">
+                        · {locLabel}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+              return (
+                <span
+                  key={s.id}
+                  className="text-slate-600 dark:text-slate-300 font-mono text-[11px]"
+                >
+                  {formatShortDate(s.date)}
+                  {locLabel ? ` (${locLabel})` : ''}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
@@ -452,6 +517,11 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
 
                       <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                         {member.role}
+                        {isAspirantRole(member.role) &&
+                          ` (${Math.min(
+                            getAspirantTambikeCount(member.id, sessions, records),
+                            ASPIRANT_TARGET_TAMBIKES
+                          )}/${ASPIRANT_TARGET_TAMBIKES} Tambikes)`}
                         {item.lastAttendedDate
                           ? ` · Last attended ${formatShortDate(item.lastAttendedDate)}`
                           : ' · No Tambike attended yet'}

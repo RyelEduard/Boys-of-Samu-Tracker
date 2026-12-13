@@ -1,20 +1,60 @@
 import React from 'react';
-import { WifiOff } from 'lucide-react';
+import { CloudUpload, RefreshCw, WifiOff } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
-export const OfflineIndicator: React.FC = () => {
+interface OfflineIndicatorProps {
+  pendingCount?: number;
+  isFlushing?: boolean;
+  onSyncNow?: () => void;
+}
+
+export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({
+  pendingCount = 0,
+  isFlushing = false,
+  onSyncNow,
+}) => {
   const isOnline = useOnlineStatus();
 
-  if (isOnline) return null;
+  if (isOnline && pendingCount === 0) return null;
+
+  if (!isOnline) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed top-14 right-3 sm:top-4 sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white shadow-md"
+      >
+        <WifiOff className="w-3.5 h-3.5 shrink-0" />
+        <span className="whitespace-nowrap">
+          {pendingCount > 0
+            ? `Offline Mode · ${pendingCount} queued`
+            : 'Offline Mode · Scans queue locally'}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-14 right-3 sm:top-4 sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white shadow-md"
+      className="fixed top-14 right-3 sm:top-4 sm:right-4 z-50 flex items-center gap-2 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-md"
     >
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Offline Mode — Local storage active</span>
+      <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+      <span className="font-mono tabular-nums whitespace-nowrap">
+        {pendingCount} queued
+      </span>
+      {onSyncNow && (
+        <button
+          type="button"
+          onClick={onSyncNow}
+          disabled={isFlushing}
+          className="min-h-[28px] px-2.5 rounded-lg bg-white/20 hover:bg-white/30 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+        >
+          <RefreshCw className={`w-3 h-3 ${isFlushing ? 'animate-spin' : ''}`} />
+          <span>{isFlushing ? 'Syncing' : 'Sync Now'}</span>
+        </button>
+      )}
     </div>
   );
 };

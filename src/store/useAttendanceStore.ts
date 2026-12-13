@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -15,27 +16,48 @@ import {
   updateDoc,
   where,
   writeBatch,
-  getDocs,
 } from 'firebase/firestore';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type {
   AppSettings,
   AttendanceRecord,
   CheckInMethod,
   DuplicateScanMode,
   EventType,
+  LiveLocationState,
+  LocationSnapshot,
   Member,
+  PendingScanItem,
   Session,
 } from '../types/attendance';
 import { auth, db, handleFirestoreError, OperationType } from '../utils/firebase';
 import { clearCachedAccessToken } from '../utils/googleAuth';
+import {
+  buildFirestoreLocationFields,
+  formatLocationLabel,
+  getCurrentDeviceLocation,
+  reverseGeocodeCoordinates,
+} from '../utils/location';
+import {
+  ASPIRANT_TARGET_TAMBIKES,
+  DEFAULT_MEMBER_ROLE,
+  getAspirantTambikeCount,
+  isAspirantRole,
+  normalizeMemberRole,
+  sortMembersByHierarchy,
+} from '../utils/roles';
 
 const LEGACY_STORAGE_KEY = 'passcheck_attendance_v1';
 const DEVICE_PREFS_KEY = 'passcheck_device_prefs_v1';
+const PENDING_SCANS_KEY = 'passcheck_pending_scans_v1';
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const WEAK_SIGNAL_TIMEOUT_MS = 4500;
+const LOCATION_CACHE_TTL_MS = 120000;
 
 interface DevicePrefs {
   soundEnabled: boolean;
   vibrationEnabled: boolean;
+  locationEnabled: boolean;
   theme: 'light' | 'dark';
   duplicateScanMode: DuplicateScanMode;
   linkedSheetId?: string;
@@ -120,6 +142,7 @@ function loadDevicePrefs(): DevicePrefs {
       return {
         soundEnabled: true,
         vibrationEnabled: true,
+        locationEnabled: true,
         theme: 'light',
         duplicateScanMode: 'block-session',
       };
@@ -134,6 +157,7 @@ function loadDevicePrefs(): DevicePrefs {
     return {
       soundEnabled: parsed.soundEnabled ?? true,
       vibrationEnabled: parsed.vibrationEnabled ?? true,
+      locationEnabled: parsed.locationEnabled ?? true,
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
       duplicateScanMode,
       linkedSheetId: parsed.linkedSheetId,
@@ -146,9 +170,30 @@ function loadDevicePrefs(): DevicePrefs {
     return {
       soundEnabled: true,
       vibrationEnabled: true,
+      locationEnabled: true,
       theme: 'light',
       duplicateScanMode: 'block-session',
     };
+  }
+}
+
+function loadPendingScans(): PendingScanItem[] {
+  try {
+    const raw = localStorage.getItem(PENDING_SCANS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PendingScanItem =>
+        Boolean(item) &&
+        typeof item.id === 'string' &&
+        typeof item.memberId === 'string' &&
+        typeof item.loggedByUid === 'string' &&
+        Boolean(item.session) &&
+        typeof item.session.id === 'string'
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -166,15 +211,72 @@ function hasImportableLegacyLocalData(): boolean {
   }
 }
 
+function isWeakOrOfflineError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return true;
+  }
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted'
+  ) {
+    return true;
+  }
+  const message =
+    err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    message.includes('offline') ||
+    message.includes('unavailable') ||
+    message.includes('network') ||
+    message.includes('failed to fetch') ||
+    message.includes('weak-signal-timeout') ||
+    message.includes('timed out') ||
+    message.includes('timeout')
+  );
+}
+
+function withWeakSignalTimeout<T>(
+  promise: Promise<T>,
+  ms = WEAK_SIGNAL_TIMEOUT_MS
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('weak-signal-timeout'));
+    }, ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function useAttendanceStore() {
+  const isOnline = useOnlineStatus();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
-  const [members, setMembers] = useState<Member[]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [rawMembers, setRawMembers] = useState<Member[]>([]);
+  const [membersLoaded, setMembersLoaded] = useState(false);
+  const [firestoreSessions, setFirestoreSessions] = useState<Session[]>([]);
+  const [firestoreRecords, setFirestoreRecords] = useState<AttendanceRecord[]>([]);
   const [attendanceLoaded, setAttendanceLoaded] = useState(false);
   const [draftSession, setDraftSession] = useState<Session | null>(null);
+  const [pendingScans, setPendingScans] = useState<PendingScanItem[]>(() =>
+    loadPendingScans()
+  );
+  const [isFlushingQueue, setIsFlushingQueue] = useState(false);
+  const [queueSyncError, setQueueSyncError] = useState('');
+
   const [cloudGroupName, setCloudGroupName] = useState<string>('My Group');
   const [cloudSheetSettings, setCloudSheetSettings] = useState<{
     linkedSheetId?: string;
@@ -184,11 +286,23 @@ export function useAttendanceStore() {
   }>({});
   const [draftGroupName, setDraftGroupName] = useState<string | null>(null);
   const groupSaveTimerRef = useRef<number | null>(null);
+  const flushingRef = useRef(false);
+  const inFlightPromoRef = useRef<Set<string>>(new Set());
+  const completedPromoRef = useRef<Set<string>>(new Set());
 
   const [devicePrefs, setDevicePrefs] = useState<DevicePrefs>(() => loadDevicePrefs());
+  const [liveLocation, setLiveLocation] = useState<LiveLocationState>({
+    status: 'idle',
+  });
+  const liveLocationRef = useRef<LiveLocationState>({ status: 'idle' });
+  const locationPromiseRef = useRef<Promise<LocationSnapshot | null> | null>(null);
   const [hasLegacyLocalData, setHasLegacyLocalData] = useState<boolean>(() =>
     hasImportableLegacyLocalData()
   );
+
+  useEffect(() => {
+    liveLocationRef.current = liveLocation;
+  }, [liveLocation]);
 
   // Sync device preferences to localStorage
   useEffect(() => {
@@ -198,6 +312,15 @@ export function useAttendanceStore() {
       // Storage quota fallback
     }
   }, [devicePrefs]);
+
+  // Persist pending offline scan queue to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(PENDING_SCANS_KEY, JSON.stringify(pendingScans));
+    } catch {
+      // Storage quota fallback
+    }
+  }, [pendingScans]);
 
   // Apply light/dark theme to documentElement
   useEffect(() => {
@@ -215,9 +338,10 @@ export function useAttendanceStore() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
-        setMembers([]);
-        setSessions([]);
-        setRecords([]);
+        setRawMembers([]);
+        setMembersLoaded(false);
+        setFirestoreSessions([]);
+        setFirestoreRecords([]);
         setAttendanceLoaded(false);
         setDraftSession(null);
       }
@@ -257,7 +381,9 @@ export function useAttendanceStore() {
             id: String(data.id ?? d.id),
             code: String(data.code ?? ''),
             name: String(data.name ?? ''),
-            role: String(data.role ?? 'Member'),
+            role: normalizeMemberRole(
+              typeof data.role === 'string' ? data.role : DEFAULT_MEMBER_ROLE
+            ),
             createdByUid: data.createdByUid ? String(data.createdByUid) : undefined,
             createdAt: timestampToIso(data.createdAt),
             updatedAt: timestampToIso(data.updatedAt),
@@ -275,7 +401,8 @@ export function useAttendanceStore() {
               : undefined,
           };
         });
-        setMembers(list);
+        setRawMembers(list);
+        setMembersLoaded(true);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'members');
@@ -299,12 +426,22 @@ export function useAttendanceStore() {
             date: String(data.date ?? todayIsoDate()),
             eventType: ev,
             finalized: Boolean(data.finalized),
+            locationName:
+              typeof data.locationName === 'string' && data.locationName.trim()
+                ? data.locationName
+                : undefined,
+            latitude: typeof data.latitude === 'number' ? data.latitude : undefined,
+            longitude: typeof data.longitude === 'number' ? data.longitude : undefined,
+            locationAccuracy:
+              typeof data.locationAccuracy === 'number'
+                ? data.locationAccuracy
+                : undefined,
             createdByUid: data.createdByUid ? String(data.createdByUid) : undefined,
             createdAt: timestampToIso(data.createdAt),
             updatedAt: timestampToIso(data.updatedAt),
           };
         });
-        setSessions(list);
+        setFirestoreSessions(list);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'sessions');
@@ -328,14 +465,28 @@ export function useAttendanceStore() {
             memberId: String(data.memberId ?? ''),
             memberCode: String(data.memberCode ?? ''),
             memberName: String(data.memberName ?? ''),
-            memberRole: String(data.memberRole ?? 'Member'),
+            memberRole: normalizeMemberRole(
+              typeof data.memberRole === 'string'
+                ? data.memberRole
+                : DEFAULT_MEMBER_ROLE
+            ),
             method,
+            locationName:
+              typeof data.locationName === 'string' && data.locationName.trim()
+                ? data.locationName
+                : undefined,
+            latitude: typeof data.latitude === 'number' ? data.latitude : undefined,
+            longitude: typeof data.longitude === 'number' ? data.longitude : undefined,
+            locationAccuracy:
+              typeof data.locationAccuracy === 'number'
+                ? data.locationAccuracy
+                : undefined,
             loggedByUid: data.loggedByUid ? String(data.loggedByUid) : undefined,
             loggedByEmail: data.loggedByEmail ? String(data.loggedByEmail) : undefined,
             checkedInAt: timestampToIso(data.checkedInAt),
           };
         });
-        setRecords(list);
+        setFirestoreRecords(list);
         setAttendanceLoaded(true);
       },
       (err) => {
@@ -376,6 +527,63 @@ export function useAttendanceStore() {
     };
   }, [authReady, user]);
 
+  // Hierarchy-sorted member roster: Chairman/BOD -> Admin -> Official Member -> Aspirant
+  const members = useMemo(
+    () => sortMembersByHierarchy(rawMembers),
+    [rawMembers]
+  );
+
+  const userPendingScans = useMemo(() => {
+    if (!user) return [];
+    return pendingScans.filter((item) => item.loggedByUid === user.uid);
+  }, [pendingScans, user]);
+
+  // Merge Firestore sessions with any sessions held locally by queued offline scans
+  const allKnownSessions = useMemo(() => {
+    const byId = new Map<string, Session>();
+    for (const s of firestoreSessions) {
+      byId.set(s.id, s);
+    }
+    for (const p of userPendingScans) {
+      if (!byId.has(p.session.id)) {
+        byId.set(p.session.id, p.session);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [firestoreSessions, userPendingScans]);
+
+  // Merge Firestore records + pending offline queued scans
+  const records = useMemo<AttendanceRecord[]>(() => {
+    const existingIds = new Set(firestoreRecords.map((r) => r.id));
+    const queuedRecords: AttendanceRecord[] = userPendingScans
+      .filter((p) => !existingIds.has(p.id))
+      .map((p) => ({
+        id: p.id,
+        sessionId: p.session.id,
+        memberId: p.memberId,
+        memberCode: p.memberCode,
+        memberName: p.memberName,
+        memberRole: p.memberRole,
+        method: p.method,
+        locationName: p.locationName,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        locationAccuracy: p.locationAccuracy,
+        loggedByUid: p.loggedByUid,
+        loggedByEmail: p.loggedByEmail,
+        checkedInAt: p.queuedAt,
+        pendingOffline: true,
+      }));
+    if (queuedRecords.length === 0) return firestoreRecords;
+    return [...queuedRecords, ...firestoreRecords].sort((a, b) =>
+      b.checkedInAt.localeCompare(a.checkedInAt)
+    );
+  }, [firestoreRecords, userPendingScans]);
+
   // Fallback virtual session when Firestore sessions collection is empty
   const fallbackSession = useMemo<Session>(() => {
     const today = todayIsoDate();
@@ -390,10 +598,10 @@ export function useAttendanceStore() {
   }, []);
 
   const recordedSessions = useMemo(() => {
-    if (!attendanceLoaded) return sessions;
+    if (!attendanceLoaded && userPendingScans.length === 0) return allKnownSessions;
     const withRecords = new Set(records.map((r) => r.sessionId));
-    return sessions.filter((s) => withRecords.has(s.id));
-  }, [attendanceLoaded, records, sessions]);
+    return allKnownSessions.filter((s) => withRecords.has(s.id));
+  }, [allKnownSessions, attendanceLoaded, records, userPendingScans.length]);
 
   const activeSession = useMemo<Session>(() => {
     if (draftSession) {
@@ -422,6 +630,7 @@ export function useAttendanceStore() {
       groupName: draftGroupName ?? cloudGroupName,
       soundEnabled: devicePrefs.soundEnabled,
       vibrationEnabled: devicePrefs.vibrationEnabled,
+      locationEnabled: devicePrefs.locationEnabled,
       theme: devicePrefs.theme,
       duplicateScanMode: devicePrefs.duplicateScanMode,
       linkedSheetId:
@@ -444,33 +653,342 @@ export function useAttendanceStore() {
     [cloudGroupName, cloudSheetSettings, devicePrefs, draftGroupName]
   );
 
-  // Ensure a session document exists in Firestore before logging attendance to it
-  const ensureSessionInFirestore = useCallback(
-    async (targetSession: Session): Promise<void> => {
-      if (!user) return;
-      const existing = sessions.find((s) => s.id === targetSession.id);
-      if (existing) return;
+  const refreshCurrentLocation = useCallback(
+    async (force = false): Promise<LocationSnapshot | null> => {
+      if (!devicePrefs.locationEnabled) {
+        const idle: LiveLocationState = { status: 'idle' };
+        liveLocationRef.current = idle;
+        setLiveLocation(idle);
+        return null;
+      }
 
-      const sessionRef = doc(db, 'sessions', targetSession.id);
+      const cached = liveLocationRef.current;
+      if (
+        !force &&
+        cached.status === 'ready' &&
+        typeof cached.latitude === 'number' &&
+        typeof cached.longitude === 'number' &&
+        cached.updatedAt &&
+        Date.now() - cached.updatedAt < LOCATION_CACHE_TTL_MS
+      ) {
+        if (!cached.locationName && isOnline) {
+          const resolved = await reverseGeocodeCoordinates(
+            cached.latitude,
+            cached.longitude
+          );
+          if (resolved) {
+            const enriched: LiveLocationState = {
+              ...cached,
+              locationName: resolved,
+            };
+            liveLocationRef.current = enriched;
+            setLiveLocation(enriched);
+            return {
+              latitude: cached.latitude,
+              longitude: cached.longitude,
+              locationAccuracy: cached.accuracy,
+              locationName: resolved,
+            };
+          }
+        }
+        return {
+          latitude: cached.latitude,
+          longitude: cached.longitude,
+          locationAccuracy: cached.accuracy,
+          locationName: cached.locationName,
+        };
+      }
+
+      if (!force && locationPromiseRef.current) {
+        return locationPromiseRef.current;
+      }
+
+      const task = (async (): Promise<LocationSnapshot | null> => {
+        setLiveLocation((prev) => ({
+          ...prev,
+          status: 'locating',
+          errorMessage: undefined,
+        }));
+
+        const res = await getCurrentDeviceLocation(5500);
+        if (res.status !== 'ready' || !res.snapshot) {
+          const failedState: LiveLocationState = {
+            status: res.status,
+            errorMessage: res.errorMessage,
+            updatedAt: Date.now(),
+          };
+          liveLocationRef.current = failedState;
+          setLiveLocation(failedState);
+          return null;
+        }
+
+        const baseSnapshot = res.snapshot;
+        let placeName: string | undefined;
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          const geocoded = await Promise.race([
+            reverseGeocodeCoordinates(baseSnapshot.latitude, baseSnapshot.longitude),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1600)),
+          ]);
+          if (geocoded) {
+            placeName = geocoded;
+          }
+        }
+
+        const nextState: LiveLocationState = {
+          status: 'ready',
+          latitude: baseSnapshot.latitude,
+          longitude: baseSnapshot.longitude,
+          accuracy: baseSnapshot.locationAccuracy,
+          locationName: placeName,
+          updatedAt: Date.now(),
+        };
+        liveLocationRef.current = nextState;
+        setLiveLocation(nextState);
+
+        return {
+          ...baseSnapshot,
+          locationName: placeName,
+        };
+      })();
+
+      locationPromiseRef.current = task;
       try {
-        const snap = await getDoc(sessionRef);
-        if (snap.exists()) return;
-        await setDoc(sessionRef, {
-          id: targetSession.id,
-          name: targetSession.name.slice(0, 160),
-          date: targetSession.date,
-          eventType: targetSession.eventType,
-          finalized: Boolean(targetSession.finalized),
-          createdByUid: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `sessions/${targetSession.id}`);
+        return await task;
+      } finally {
+        if (locationPromiseRef.current === task) {
+          locationPromiseRef.current = null;
+        }
       }
     },
-    [sessions, user]
+    [devicePrefs.locationEnabled, isOnline]
   );
+
+  // Auto-promote Aspirants to Official Member once they attend 2 distinct Tambikes
+  useEffect(() => {
+    if (!user || !attendanceLoaded || !isOnline) return;
+
+    for (const member of members) {
+      if (!isAspirantRole(member.role)) {
+        inFlightPromoRef.current.delete(member.id);
+        completedPromoRef.current.delete(member.id);
+        continue;
+      }
+
+      if (
+        inFlightPromoRef.current.has(member.id) ||
+        completedPromoRef.current.has(member.id)
+      ) {
+        continue;
+      }
+
+      const attendedTambikes = getAspirantTambikeCount(
+        member.id,
+        displaySessions,
+        records
+      );
+      if (attendedTambikes >= ASPIRANT_TARGET_TAMBIKES) {
+        inFlightPromoRef.current.add(member.id);
+        updateDoc(doc(db, 'members', member.id), {
+          role: DEFAULT_MEMBER_ROLE,
+          updatedAt: serverTimestamp(),
+        })
+          .then(() => {
+            inFlightPromoRef.current.delete(member.id);
+            completedPromoRef.current.add(member.id);
+          })
+          .catch((err) => {
+            inFlightPromoRef.current.delete(member.id);
+            if (!isWeakOrOfflineError(err)) {
+              handleFirestoreError(err, OperationType.UPDATE, `members/${member.id}`);
+            }
+          });
+      }
+    }
+  }, [attendanceLoaded, displaySessions, isOnline, members, records, user]);
+
+  // Ensure a session document exists in Firestore before logging attendance to it
+  const ensureSessionDocument = useCallback(
+    async (
+      targetSession: Session,
+      ownerUid: string,
+      locationSnapshot?: LocationSnapshot | null
+    ): Promise<void> => {
+      const mergedLocation: LocationSnapshot | undefined = locationSnapshot
+        ? locationSnapshot
+        : typeof targetSession.latitude === 'number' &&
+            typeof targetSession.longitude === 'number'
+          ? {
+              latitude: targetSession.latitude,
+              longitude: targetSession.longitude,
+              locationAccuracy: targetSession.locationAccuracy,
+              locationName: targetSession.locationName,
+            }
+          : targetSession.locationName
+            ? {
+                latitude: 0,
+                longitude: 0,
+                locationName: targetSession.locationName,
+              }
+            : undefined;
+
+      const locFields =
+        mergedLocation &&
+        (typeof mergedLocation.latitude === 'number' &&
+        typeof mergedLocation.longitude === 'number' &&
+        (locationSnapshot ||
+          typeof targetSession.latitude === 'number'))
+          ? buildFirestoreLocationFields(mergedLocation)
+          : targetSession.locationName
+            ? { locationName: targetSession.locationName.slice(0, 200) }
+            : {};
+
+      const existing = firestoreSessions.find((s) => s.id === targetSession.id);
+      const sessionRef = doc(db, 'sessions', targetSession.id);
+
+      if (existing) {
+        const needsCoords =
+          existing.latitude === undefined &&
+          typeof locFields.latitude === 'number';
+        const needsName =
+          !existing.locationName &&
+          typeof locFields.locationName === 'string';
+        if (needsCoords || needsName) {
+          await updateDoc(sessionRef, {
+            ...locFields,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return;
+      }
+
+      const snap = await getDoc(sessionRef);
+      if (snap.exists()) {
+        const data = snap.data();
+        const needsCoords =
+          data.latitude === undefined && typeof locFields.latitude === 'number';
+        const needsName =
+          !data.locationName && typeof locFields.locationName === 'string';
+        if (needsCoords || needsName) {
+          await updateDoc(sessionRef, {
+            ...locFields,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return;
+      }
+
+      await setDoc(sessionRef, {
+        id: targetSession.id,
+        name: targetSession.name.slice(0, 160),
+        date: targetSession.date,
+        eventType: targetSession.eventType,
+        finalized: Boolean(targetSession.finalized),
+        ...locFields,
+        createdByUid: ownerUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    },
+    [firestoreSessions]
+  );
+
+  // Flush locally queued offline scans to Firestore
+  const flushPendingScans = useCallback(async (): Promise<number> => {
+    if (!user || flushingRef.current) return 0;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return 0;
+
+    const toFlush = pendingScans.filter((item) => item.loggedByUid === user.uid);
+    if (toFlush.length === 0) return 0;
+
+    flushingRef.current = true;
+    setIsFlushingQueue(true);
+    setQueueSyncError('');
+
+    let syncedCount = 0;
+
+    try {
+      for (const item of toFlush) {
+        // Skip if member was deleted while offline
+        if (membersLoaded && !rawMembers.some((m) => m.id === item.memberId)) {
+          setPendingScans((prev) => prev.filter((p) => p.id !== item.id));
+          continue;
+        }
+
+        try {
+          let resolvedLocationName = item.locationName;
+          if (
+            !resolvedLocationName &&
+            typeof item.latitude === 'number' &&
+            typeof item.longitude === 'number'
+          ) {
+            const geocoded = await reverseGeocodeCoordinates(
+              item.latitude,
+              item.longitude
+            );
+            if (geocoded) {
+              resolvedLocationName = geocoded;
+            }
+          }
+
+          const itemLocation: LocationSnapshot | null =
+            typeof item.latitude === 'number' &&
+            typeof item.longitude === 'number'
+              ? {
+                  latitude: item.latitude,
+                  longitude: item.longitude,
+                  locationAccuracy: item.locationAccuracy,
+                  locationName: resolvedLocationName,
+                }
+              : null;
+
+          await withWeakSignalTimeout(
+            (async () => {
+              await ensureSessionDocument(item.session, user.uid, itemLocation);
+              const attRef = doc(db, 'attendance', item.id);
+              const existingSnap = await getDoc(attRef);
+              if (!existingSnap.exists()) {
+                await setDoc(attRef, {
+                  id: item.id,
+                  sessionId: item.session.id,
+                  memberId: item.memberId,
+                  memberCode: item.memberCode.slice(0, 40),
+                  memberName: item.memberName.slice(0, 120),
+                  memberRole: normalizeMemberRole(item.memberRole).slice(0, 80),
+                  method: item.method,
+                  ...buildFirestoreLocationFields(itemLocation ?? undefined),
+                  loggedByUid: user.uid,
+                  loggedByEmail: (user.email || item.loggedByEmail).slice(0, 160),
+                  checkedInAt: serverTimestamp(),
+                });
+              }
+            })(),
+            6500
+          );
+
+          syncedCount++;
+          setPendingScans((prev) => prev.filter((p) => p.id !== item.id));
+        } catch (err) {
+          if (isWeakOrOfflineError(err)) {
+            setQueueSyncError(
+              'Signal is still weak — remaining queued scans will sync automatically when stable.'
+            );
+            break;
+          }
+          handleFirestoreError(err, OperationType.CREATE, `attendance/${item.id}`);
+        }
+      }
+      return syncedCount;
+    } finally {
+      flushingRef.current = false;
+      setIsFlushingQueue(false);
+    }
+  }, [ensureSessionDocument, membersLoaded, pendingScans, rawMembers, user]);
+
+  // Auto-flush queued scans when returning online or signing in online
+  useEffect(() => {
+    if (!user || !isOnline || userPendingScans.length === 0) return;
+    flushPendingScans();
+  }, [flushPendingScans, isOnline, user, userPendingScans.length]);
 
   const addMember = useCallback(
     async (input: { name: string; role?: string; code?: string }) => {
@@ -479,7 +997,7 @@ export function useAttendanceStore() {
 
       const id = generateId();
       const cleanCode = (input.code?.trim() || id).slice(0, 40);
-      const cleanRole = (input.role?.trim() || 'Member').slice(0, 80);
+      const cleanRole = normalizeMemberRole(input.role).slice(0, 80);
 
       try {
         await setDoc(doc(db, 'members', id), {
@@ -520,7 +1038,7 @@ export function useAttendanceStore() {
           const parts = line.split(',').map((p) => p.trim());
           const name = (parts[0] ?? '').slice(0, 120);
           if (!name) return null;
-          const role = (parts[1] || 'Member').slice(0, 80);
+          const role = normalizeMemberRole(parts[1]).slice(0, 80);
           const id = generateId();
           const code = (parts[2] || id).slice(0, 40);
           return { id, code, name, role };
@@ -555,7 +1073,7 @@ export function useAttendanceStore() {
 
   const updateMember = useCallback(
     async (id: string, patch: Partial<Pick<Member, 'name' | 'role' | 'code'>>) => {
-      const existing = members.find((m) => m.id === id);
+      const existing = rawMembers.find((m) => m.id === id);
       if (!existing) return;
       const nextName =
         patch.name !== undefined
@@ -563,7 +1081,7 @@ export function useAttendanceStore() {
           : existing.name;
       const nextRole =
         patch.role !== undefined
-          ? (patch.role.trim() || 'Member').slice(0, 80)
+          ? normalizeMemberRole(patch.role).slice(0, 80)
           : existing.role;
       const nextCode =
         patch.code !== undefined
@@ -581,7 +1099,7 @@ export function useAttendanceStore() {
         handleFirestoreError(err, OperationType.UPDATE, `members/${id}`);
       }
     },
-    [members]
+    [rawMembers]
   );
 
   const setMemberTambikeExempt = useCallback(
@@ -606,6 +1124,7 @@ export function useAttendanceStore() {
   );
 
   const deleteMember = useCallback(async (id: string) => {
+    setPendingScans((prev) => prev.filter((p) => p.memberId !== id));
     try {
       const attSnap = await getDocs(
         query(collection(db, 'attendance'), where('memberId', '==', id), limit(200))
@@ -674,7 +1193,7 @@ export function useAttendanceStore() {
 
   const toggleSessionFinalized = useCallback(
     async (sessionId: string) => {
-      const target = sessions.find((s) => s.id === sessionId);
+      const target = firestoreSessions.find((s) => s.id === sessionId);
       if (!target) return;
       try {
         await updateDoc(doc(db, 'sessions', sessionId), {
@@ -685,7 +1204,7 @@ export function useAttendanceStore() {
         handleFirestoreError(err, OperationType.UPDATE, `sessions/${sessionId}`);
       }
     },
-    [sessions]
+    [firestoreSessions]
   );
 
   const setActiveSession = useCallback((sessionId: string) => {
@@ -695,6 +1214,7 @@ export function useAttendanceStore() {
 
   const deleteSession = useCallback(
     async (sessionId: string) => {
+      setPendingScans((prev) => prev.filter((p) => p.session.id !== sessionId));
       try {
         const attSnap = await getDocs(
           query(
@@ -732,6 +1252,8 @@ export function useAttendanceStore() {
       scanCount?: number;
       duplicateScope?: 'session' | 'day';
       duplicateSessionName?: string;
+      queuedOffline?: boolean;
+      promotedToOfficial?: boolean;
     }> => {
       if (!user) {
         throw new Error('Admin sign-in is required to log attendance.');
@@ -739,7 +1261,6 @@ export function useAttendanceStore() {
 
       const targetSession =
         displaySessions.find((s) => s.id === sessionId) ?? activeSession;
-      await ensureSessionInFirestore(targetSession);
 
       const scanMode = devicePrefs.duplicateScanMode;
       const existingSessionRecords = records.filter(
@@ -782,89 +1303,280 @@ export function useAttendanceStore() {
         attendanceId = `${baseAttendanceId}_${suffix}`.slice(0, 128);
       }
 
-      const attRef = doc(db, 'attendance', attendanceId);
-      try {
-        if (scanMode !== 'allow') {
-          const snap = await getDoc(attRef);
-          if (snap.exists()) {
-            const data = snap.data();
-            const existingRecord: AttendanceRecord = {
-              id: attendanceId,
-              sessionId: String(data.sessionId ?? targetSession.id),
-              memberId: String(data.memberId ?? member.id),
-              memberCode: String(data.memberCode ?? member.code),
-              memberName: String(data.memberName ?? member.name),
-              memberRole: String(data.memberRole ?? member.role),
-              method:
-                data.method === 'qr-camera' ||
-                data.method === 'qr-image' ||
-                data.method === 'manual'
-                  ? data.method
-                  : method,
-              loggedByUid: data.loggedByUid ? String(data.loggedByUid) : undefined,
-              loggedByEmail: data.loggedByEmail
-                ? String(data.loggedByEmail)
-                : undefined,
-              checkedInAt: timestampToIso(data.checkedInAt),
-            };
-            return {
-              status: 'duplicate',
-              record: existingRecord,
-              duplicateScope: 'session',
-            };
-          }
-        }
+      const adminEmail = (user.email || 'admin@passcheck.local').slice(0, 160);
+      const memberRole = normalizeMemberRole(member.role).slice(0, 80);
 
-        const adminEmail = (user.email || 'admin@passcheck.local').slice(0, 160);
-        await setDoc(attRef, {
+      // Determine whether this Tambike check-in promotes an Aspirant to Official Member
+      let promotedToOfficial = false;
+      if (isAspirantRole(member.role) && targetSession.eventType === 'tambike') {
+        const prevTambikeCount = getAspirantTambikeCount(
+          member.id,
+          displaySessions,
+          records
+        );
+        const alreadyAttendedThisSession = existingSessionRecords.length > 0;
+        const nextTambikeCount = alreadyAttendedThisSession
+          ? prevTambikeCount
+          : prevTambikeCount + 1;
+        if (nextTambikeCount >= ASPIRANT_TARGET_TAMBIKES) {
+          promotedToOfficial = true;
+        }
+      }
+
+      // Capture GPS location automatically when enabled
+      let locationSnapshot: LocationSnapshot | null = null;
+      if (devicePrefs.locationEnabled) {
+        const cachedLoc = liveLocationRef.current;
+        if (
+          cachedLoc.status === 'ready' &&
+          typeof cachedLoc.latitude === 'number' &&
+          typeof cachedLoc.longitude === 'number' &&
+          cachedLoc.updatedAt &&
+          Date.now() - cachedLoc.updatedAt < LOCATION_CACHE_TTL_MS
+        ) {
+          locationSnapshot = {
+            latitude: cachedLoc.latitude,
+            longitude: cachedLoc.longitude,
+            locationAccuracy: cachedLoc.accuracy,
+            locationName: cachedLoc.locationName,
+          };
+        } else if (cachedLoc.status !== 'denied') {
+          locationSnapshot = await Promise.race([
+            refreshCurrentLocation(false),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2600)),
+          ]);
+        }
+      }
+
+      const locFields = buildFirestoreLocationFields(locationSnapshot ?? undefined);
+
+      const queueLocally = (): {
+        status: 'success';
+        record: AttendanceRecord;
+        scanCount: number;
+        queuedOffline: true;
+        promotedToOfficial: boolean;
+      } => {
+        const nowIso = new Date().toISOString();
+        const sessionWithLocation: Session = {
+          ...targetSession,
+          createdByUid: targetSession.createdByUid || user.uid,
+          ...(targetSession.latitude === undefined && locationSnapshot
+            ? {
+                latitude: locationSnapshot.latitude,
+                longitude: locationSnapshot.longitude,
+                locationAccuracy: locationSnapshot.locationAccuracy,
+              }
+            : {}),
+          ...(!targetSession.locationName && locationSnapshot?.locationName
+            ? { locationName: locationSnapshot.locationName }
+            : {}),
+        };
+        const item: PendingScanItem = {
           id: attendanceId,
-          sessionId: targetSession.id,
+          session: sessionWithLocation,
           memberId: member.id,
           memberCode: member.code.slice(0, 40),
           memberName: member.name.slice(0, 120),
-          memberRole: (member.role || 'Member').slice(0, 80),
+          memberRole,
           method,
+          ...(locationSnapshot
+            ? {
+                latitude: locationSnapshot.latitude,
+                longitude: locationSnapshot.longitude,
+                locationAccuracy: locationSnapshot.locationAccuracy,
+                locationName: locationSnapshot.locationName,
+              }
+            : {}),
           loggedByUid: user.uid,
           loggedByEmail: adminEmail,
-          checkedInAt: serverTimestamp(),
+          queuedAt: nowIso,
+        };
+        setPendingScans((prev) => {
+          if (prev.some((p) => p.id === item.id)) return prev;
+          return [item, ...prev];
         });
-
         setDraftSession((prev) => (prev?.id === targetSession.id ? null : prev));
 
-        const newRecord: AttendanceRecord = {
-          id: attendanceId,
-          sessionId: targetSession.id,
-          memberId: member.id,
-          memberCode: member.code,
-          memberName: member.name,
-          memberRole: member.role,
-          method,
-          loggedByUid: user.uid,
-          loggedByEmail: adminEmail,
-          checkedInAt: new Date().toISOString(),
-        };
         return {
           status: 'success',
-          record: newRecord,
+          record: {
+            id: attendanceId,
+            sessionId: targetSession.id,
+            memberId: member.id,
+            memberCode: member.code,
+            memberName: member.name,
+            memberRole,
+            method,
+            ...(locationSnapshot
+              ? {
+                  latitude: locationSnapshot.latitude,
+                  longitude: locationSnapshot.longitude,
+                  locationAccuracy: locationSnapshot.locationAccuracy,
+                  locationName: locationSnapshot.locationName,
+                }
+              : {}),
+            loggedByUid: user.uid,
+            loggedByEmail: adminEmail,
+            checkedInAt: nowIso,
+            pendingOffline: true,
+          },
           scanCount: existingSessionRecords.length + 1,
+          queuedOffline: true,
+          promotedToOfficial,
         };
+      };
+
+      // Immediately queue locally when device is offline
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return queueLocally();
+      }
+
+      const attRef = doc(db, 'attendance', attendanceId);
+      try {
+        const result = await withWeakSignalTimeout(
+          (async () => {
+            await ensureSessionDocument(targetSession, user.uid, locationSnapshot);
+
+            if (scanMode !== 'allow') {
+              const snap = await getDoc(attRef);
+              if (snap.exists()) {
+                const data = snap.data();
+                const existingRecord: AttendanceRecord = {
+                  id: attendanceId,
+                  sessionId: String(data.sessionId ?? targetSession.id),
+                  memberId: String(data.memberId ?? member.id),
+                  memberCode: String(data.memberCode ?? member.code),
+                  memberName: String(data.memberName ?? member.name),
+                  memberRole: normalizeMemberRole(
+                    typeof data.memberRole === 'string'
+                      ? data.memberRole
+                      : member.role
+                  ),
+                  method:
+                    data.method === 'qr-camera' ||
+                    data.method === 'qr-image' ||
+                    data.method === 'manual'
+                      ? data.method
+                      : method,
+                  locationName:
+                    typeof data.locationName === 'string'
+                      ? data.locationName
+                      : undefined,
+                  latitude:
+                    typeof data.latitude === 'number' ? data.latitude : undefined,
+                  longitude:
+                    typeof data.longitude === 'number' ? data.longitude : undefined,
+                  locationAccuracy:
+                    typeof data.locationAccuracy === 'number'
+                      ? data.locationAccuracy
+                      : undefined,
+                  loggedByUid: data.loggedByUid ? String(data.loggedByUid) : undefined,
+                  loggedByEmail: data.loggedByEmail
+                    ? String(data.loggedByEmail)
+                    : undefined,
+                  checkedInAt: timestampToIso(data.checkedInAt),
+                };
+                return {
+                  status: 'duplicate' as const,
+                  record: existingRecord,
+                  duplicateScope: 'session' as const,
+                };
+              }
+            }
+
+            await setDoc(attRef, {
+              id: attendanceId,
+              sessionId: targetSession.id,
+              memberId: member.id,
+              memberCode: member.code.slice(0, 40),
+              memberName: member.name.slice(0, 120),
+              memberRole,
+              method,
+              ...locFields,
+              loggedByUid: user.uid,
+              loggedByEmail: adminEmail,
+              checkedInAt: serverTimestamp(),
+            });
+
+            if (promotedToOfficial) {
+              inFlightPromoRef.current.add(member.id);
+              try {
+                await updateDoc(doc(db, 'members', member.id), {
+                  role: DEFAULT_MEMBER_ROLE,
+                  updatedAt: serverTimestamp(),
+                });
+                completedPromoRef.current.add(member.id);
+              } finally {
+                inFlightPromoRef.current.delete(member.id);
+              }
+            }
+
+            setDraftSession((prev) => (prev?.id === targetSession.id ? null : prev));
+
+            const newRecord: AttendanceRecord = {
+              id: attendanceId,
+              sessionId: targetSession.id,
+              memberId: member.id,
+              memberCode: member.code,
+              memberName: member.name,
+              memberRole,
+              method,
+              ...(locationSnapshot
+                ? {
+                    latitude: locationSnapshot.latitude,
+                    longitude: locationSnapshot.longitude,
+                    locationAccuracy: locationSnapshot.locationAccuracy,
+                    locationName: locationSnapshot.locationName,
+                  }
+                : {}),
+              loggedByUid: user.uid,
+              loggedByEmail: adminEmail,
+              checkedInAt: new Date().toISOString(),
+            };
+            return {
+              status: 'success' as const,
+              record: newRecord,
+              scanCount: existingSessionRecords.length + 1,
+              promotedToOfficial,
+            };
+          })()
+        );
+        return result;
       } catch (err) {
+        if (isWeakOrOfflineError(err)) {
+          return queueLocally();
+        }
         handleFirestoreError(err, OperationType.CREATE, `attendance/${attendanceId}`);
       }
     },
     [
       activeSession,
       devicePrefs.duplicateScanMode,
+      devicePrefs.locationEnabled,
       displaySessions,
-      ensureSessionInFirestore,
+      ensureSessionDocument,
       records,
+      refreshCurrentLocation,
       user,
     ]
   );
 
   const removeAttendanceRecord = useCallback(
     async (recordId: string) => {
-      const targetRec = records.find((r) => r.id === recordId);
+      const targetPending = pendingScans.find((p) => p.id === recordId);
+      if (targetPending) {
+        setPendingScans((prev) => prev.filter((p) => p.id !== recordId));
+        const remainingForSession = records.some(
+          (r) => r.sessionId === targetPending.session.id && r.id !== recordId
+        );
+        if (!remainingForSession && activeSession.id === targetPending.session.id) {
+          setDraftSession(targetPending.session);
+        }
+        return;
+      }
+
+      const targetRec = firestoreRecords.find((r) => r.id === recordId);
       try {
         await deleteDoc(doc(db, 'attendance', recordId));
         if (targetRec) {
@@ -872,7 +1584,9 @@ export function useAttendanceStore() {
             (r) => r.sessionId === targetRec.sessionId && r.id !== recordId
           );
           if (!remainingForSession) {
-            const emptySess = sessions.find((s) => s.id === targetRec.sessionId);
+            const emptySess = firestoreSessions.find(
+              (s) => s.id === targetRec.sessionId
+            );
             if (emptySess && activeSession.id === emptySess.id) {
               setDraftSession(emptySess);
             }
@@ -883,11 +1597,12 @@ export function useAttendanceStore() {
         handleFirestoreError(err, OperationType.DELETE, `attendance/${recordId}`);
       }
     },
-    [activeSession.id, records, sessions]
+    [activeSession.id, firestoreRecords, firestoreSessions, pendingScans, records]
   );
 
   const clearSessionLogs = useCallback(
     async (sessionId: string) => {
+      setPendingScans((prev) => prev.filter((p) => p.session.id !== sessionId));
       try {
         const attSnap = await getDocs(
           query(
@@ -901,7 +1616,7 @@ export function useAttendanceStore() {
         batch.delete(doc(db, 'sessions', sessionId));
         await batch.commit();
 
-        const clearedSess = sessions.find((s) => s.id === sessionId);
+        const clearedSess = firestoreSessions.find((s) => s.id === sessionId);
         if (clearedSess && activeSession.id === sessionId) {
           setDraftSession(clearedSess);
         }
@@ -909,7 +1624,7 @@ export function useAttendanceStore() {
         handleFirestoreError(err, OperationType.DELETE, `attendance`);
       }
     },
-    [activeSession.id, sessions]
+    [activeSession.id, firestoreSessions]
   );
 
   const updateSettings = useCallback(
@@ -917,6 +1632,7 @@ export function useAttendanceStore() {
       const hasLocalOrSheetPatch =
         patch.soundEnabled !== undefined ||
         patch.vibrationEnabled !== undefined ||
+        patch.locationEnabled !== undefined ||
         patch.theme !== undefined ||
         patch.duplicateScanMode !== undefined ||
         patch.linkedSheetId !== undefined ||
@@ -929,6 +1645,7 @@ export function useAttendanceStore() {
           ...prev,
           soundEnabled: patch.soundEnabled ?? prev.soundEnabled,
           vibrationEnabled: patch.vibrationEnabled ?? prev.vibrationEnabled,
+          locationEnabled: patch.locationEnabled ?? prev.locationEnabled,
           theme: patch.theme ?? prev.theme,
           duplicateScanMode: patch.duplicateScanMode ?? prev.duplicateScanMode,
           linkedSheetId:
@@ -1038,13 +1755,13 @@ export function useAttendanceStore() {
   const loadSampleGroup = useCallback(async () => {
     if (!user) return;
     const sampleMembers: Array<{ name: string; role: string }> = [
-      { name: 'Elena Rostova', role: 'Coordinator' },
-      { name: 'Marcus Vance', role: 'Member' },
-      { name: 'Priya Nair', role: 'Logistics' },
-      { name: 'Devon Brooks', role: 'Member' },
-      { name: 'Sofia Alvarez', role: 'Treasurer' },
+      { name: 'Elena Rostova', role: 'Chairman / BOD' },
+      { name: 'Marcus Vance', role: 'Admin' },
+      { name: 'Priya Nair', role: 'Official Member' },
+      { name: 'Devon Brooks', role: 'Official Member' },
+      { name: 'Sofia Alvarez', role: 'Aspirant' },
     ];
-    const existingNames = new Set(members.map((m) => m.name.toLowerCase()));
+    const existingNames = new Set(rawMembers.map((m) => m.name.toLowerCase()));
     const toCreate = sampleMembers.filter(
       (s) => !existingNames.has(s.name.toLowerCase())
     );
@@ -1068,7 +1785,7 @@ export function useAttendanceStore() {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'members');
     }
-  }, [members, user]);
+  }, [rawMembers, user]);
 
   const signOutAdmin = useCallback(async () => {
     clearCachedAccessToken();
@@ -1079,7 +1796,7 @@ export function useAttendanceStore() {
   const exportBackupJson = useCallback(() => {
     const payload = {
       members,
-      sessions,
+      sessions: allKnownSessions,
       records,
       activeSessionId: activeSession.id,
       settings,
@@ -1095,7 +1812,7 @@ export function useAttendanceStore() {
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }, [activeSession.id, members, records, sessions, settings]);
+  }, [activeSession.id, allKnownSessions, members, records, settings]);
 
   const importParsedStateToCloud = useCallback(
     async (parsed: LegacyStoredState): Promise<boolean> => {
@@ -1115,7 +1832,7 @@ export function useAttendanceStore() {
             id: validId,
             code: String(m.code || validId).slice(0, 40),
             name: m.name.trim().slice(0, 120),
-            role: String(m.role || 'Member').slice(0, 80),
+            role: normalizeMemberRole(m.role).slice(0, 80),
           };
         });
 
@@ -1163,7 +1880,7 @@ export function useAttendanceStore() {
             memberId: mId,
             memberCode: String(r.memberCode || 'MEM').slice(0, 40),
             memberName: String(r.memberName || 'Member').slice(0, 120),
-            memberRole: String(r.memberRole || 'Member').slice(0, 80),
+            memberRole: normalizeMemberRole(r.memberRole).slice(0, 80),
             method,
           };
         })
@@ -1270,6 +1987,7 @@ export function useAttendanceStore() {
       const escapeCsv = (val: string) =>
         `"${String(val).replace(/"/g, '""')}"`;
 
+      const sessionLocationFallback = formatLocationLabel(session);
       const rows = [
         [
           'Name',
@@ -1277,6 +1995,7 @@ export function useAttendanceStore() {
           'Status',
           'Check-In Time',
           'Method',
+          'Location',
           'Logged By Admin',
           'Event Type',
           'Date',
@@ -1284,12 +2003,16 @@ export function useAttendanceStore() {
         ],
         ...members.map((m) => {
           const rec = recordByMember.get(m.id);
+          const recLocation = rec
+            ? formatLocationLabel(rec) || sessionLocationFallback
+            : '';
           return [
             m.name,
             m.role,
             rec ? 'Present' : 'Absent',
             rec ? new Date(rec.checkedInAt).toLocaleString() : '',
             rec ? rec.method : '',
+            recLocation,
             rec?.loggedByEmail ?? '',
             session ? formatEventLabel(session.eventType) : '',
             session?.date ?? '',
@@ -1321,10 +2044,17 @@ export function useAttendanceStore() {
     authReady,
     members,
     sessions: recordedSessions,
+    allSessions: displaySessions,
     records,
     activeSession,
     settings,
+    liveLocation,
+    refreshCurrentLocation,
     hasLegacyLocalData,
+    pendingScans: userPendingScans,
+    isFlushingQueue,
+    queueSyncError,
+    flushPendingScans,
     addMember,
     bulkAddMembers,
     updateMember,

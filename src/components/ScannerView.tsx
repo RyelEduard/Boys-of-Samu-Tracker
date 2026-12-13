@@ -9,9 +9,11 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  CloudUpload,
   Coffee,
   Flashlight,
   ImageUp,
+  MapPin,
   Plus,
   RefreshCw,
   Search,
@@ -20,17 +22,29 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type {
   AppSettings,
   AttendanceRecord,
   CheckInMethod,
   DuplicateScanMode,
+  LiveLocationState,
+  LocationSnapshot,
   Member,
   ScanFeedback,
   Session,
 } from '../types/attendance';
-import { triggerScanFeedback } from '../utils/feedback';
+import {
+  playSuccessPreviewChime,
+  triggerScanFeedback,
+} from '../utils/feedback';
+import { formatAccuracyMeters, formatLocationLabel } from '../utils/location';
 import { decodeQrFromImageFile, parseQrPayload } from '../utils/qr';
+import {
+  ASPIRANT_TARGET_TAMBIKES,
+  getAspirantTambikeCount,
+  isAspirantRole,
+} from '../utils/roles';
 
 interface ScannerViewProps {
   members: Member[];
@@ -38,6 +52,11 @@ interface ScannerViewProps {
   activeSession: Session;
   records: AttendanceRecord[];
   settings: AppSettings;
+  liveLocation: LiveLocationState;
+  pendingScansCount: number;
+  isFlushingQueue: boolean;
+  queueSyncError: string;
+  onFlushPendingScans: () => Promise<number> | void;
   onSelectSession: (sessionId: string) => void;
   onSelectEventSession: (eventType: 'long-ride' | 'tambike', date: string) => void;
   onCreateSession: (name: string, date?: string) => void;
@@ -51,10 +70,23 @@ interface ScannerViewProps {
     scanCount?: number;
     duplicateScope?: 'session' | 'day';
     duplicateSessionName?: string;
+    queuedOffline?: boolean;
+    promotedToOfficial?: boolean;
   }>;
   onChangeDuplicateScanMode: (mode: DuplicateScanMode) => void;
   onRemoveRecord: (recordId: string) => void;
   onToggleSound: () => void;
+  onToggleLocation: () => void;
+  onRefreshLocation: (force?: boolean) => Promise<LocationSnapshot | null>;
+  onOpenLocationMap: (point: {
+    id: string;
+    title: string;
+    subtitle?: string;
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+    locationName?: string;
+  }) => void;
   onGoToMembers: () => void;
   onGoToLogs: () => void;
 }
@@ -65,6 +97,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   activeSession,
   records,
   settings,
+  liveLocation,
+  pendingScansCount,
+  isFlushingQueue,
+  queueSyncError,
+  onFlushPendingScans,
   onSelectSession,
   onSelectEventSession,
   onCreateSession,
@@ -72,9 +109,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   onChangeDuplicateScanMode,
   onRemoveRecord,
   onToggleSound,
+  onToggleLocation,
+  onRefreshLocation,
+  onOpenLocationMap,
   onGoToMembers,
   onGoToLogs,
 }) => {
+  const isOnline = useOnlineStatus();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -93,6 +134,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
   const [feedback, setFeedback] = useState<ScanFeedback | null>(null);
+  const [cameraBurst, setCameraBurst] = useState<{
+    key: number;
+    status: 'success' | 'duplicate' | 'unknown';
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const burstTimerRef = useRef<number | null>(null);
 
   const [showNewSession, setShowNewSession] = useState(false);
   const [newSessionName, setNewSessionName] = useState('');
@@ -100,9 +148,43 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [showManualSheet, setShowManualSheet] = useState(false);
   const [manualSearch, setManualSearch] = useState('');
 
+  const triggerCameraBurst = useCallback(
+    (next: {
+      status: 'success' | 'duplicate' | 'unknown';
+      title: string;
+      subtitle: string;
+    }) => {
+      if (burstTimerRef.current !== null) {
+        window.clearTimeout(burstTimerRef.current);
+      }
+      setCameraBurst({ ...next, key: Date.now() });
+      burstTimerRef.current = window.setTimeout(() => {
+        setCameraBurst(null);
+        burstTimerRef.current = null;
+      }, 1450);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (settings.locationEnabled && liveLocation.status === 'idle') {
+      void onRefreshLocation(false);
+    }
+  }, [liveLocation.status, onRefreshLocation, settings.locationEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current !== null) {
+        window.clearTimeout(burstTimerRef.current);
+      }
+    };
+  }, []);
+
   const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);
   const presentMemberIds = new Set(sessionRecords.map((r) => r.memberId));
   const absentCount = Math.max(0, members.length - presentMemberIds.size);
+  const currentLocationLabel = formatLocationLabel(liveLocation);
+  const currentAccuracyLabel = formatAccuracyMeters(liveLocation.accuracy);
 
   const handleDecodedPayload = useCallback(
     async (rawPayload: string, method: CheckInMethod) => {
@@ -125,6 +207,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
       if (!matched) {
         triggerScanFeedback('unknown', settings);
+        triggerCameraBurst({
+          status: 'unknown',
+          title: 'Unrecognized QR',
+          subtitle: 'Not found in roster',
+        });
         setFeedback({
           status: 'unknown',
           title: 'Unrecognized QR Code',
@@ -145,12 +232,37 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           result.scanCount && result.scanCount > 1
             ? ` (Scan #${result.scanCount})`
             : '';
+        const burstSubtitle = result.promotedToOfficial
+          ? `Promoted to Official Member!${result.queuedOffline ? ' · Queued Offline' : ''}`
+          : result.queuedOffline
+            ? `Queued Offline${countLabel} · ${matched.role}`
+            : `Checked in${countLabel} · ${matched.role}`;
+        const feedbackTitle = result.promotedToOfficial
+          ? `${matched.name} promoted to Official Member!`
+          : result.queuedOffline
+            ? `${matched.name} queued offline${countLabel}`
+            : `${matched.name} checked in${countLabel}`;
+        const feedbackSubtitle = result.promotedToOfficial
+          ? `Completed ${ASPIRANT_TARGET_TAMBIKES}/${ASPIRANT_TARGET_TAMBIKES} Tambikes${result.queuedOffline ? ' · Syncs when online' : ''}`
+          : result.queuedOffline
+            ? `${matched.role} · Will sync to cloud when connected`
+            : matched.role;
+
+        const locLabel = formatLocationLabel(result.record);
+        triggerCameraBurst({
+          status: 'success',
+          title: matched.name,
+          subtitle: burstSubtitle,
+        });
         setFeedback({
           status: 'success',
-          title: `${matched.name} checked in${countLabel}`,
-          subtitle: matched.role,
+          title: feedbackTitle,
+          subtitle: feedbackSubtitle,
           timestamp: timeLabel,
           member: matched,
+          queuedOffline: result.queuedOffline,
+          promotedToOfficial: result.promotedToOfficial,
+          locationLabel: locLabel || undefined,
         });
       } else {
         const originalTime = new Date(result.record.checkedInAt).toLocaleTimeString(
@@ -161,6 +273,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           result.duplicateScope === 'day' && result.duplicateSessionName
             ? ` in ${result.duplicateSessionName}`
             : '';
+        triggerCameraBurst({
+          status: 'duplicate',
+          title: matched.name,
+          subtitle:
+            result.duplicateScope === 'day'
+              ? `Already scanned today (${originalTime})`
+              : `Already checked in (${originalTime})`,
+        });
         setFeedback({
           status: 'duplicate',
           title:
@@ -173,7 +293,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         });
       }
     },
-    [activeSession.id, members, onLogAttendance, settings]
+    [activeSession.id, members, onLogAttendance, settings, triggerCameraBurst]
   );
 
   // Manage Android / browser camera stream lifecycle
@@ -485,18 +605,29 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="shrink-0">Active session:</span>
-            <select
-              aria-label="Switch saved session"
-              value={activeSession.id}
-              onChange={(e) => onSelectSession(e.target.value)}
-              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-semibold truncate max-w-full sm:max-w-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
-            >
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            {(() => {
+              const isSavedSession = sessions.some((s) => s.id === activeSession.id);
+              const dropdownSessions = isSavedSession
+                ? sessions
+                : [activeSession, ...sessions];
+              return (
+                <select
+                  aria-label="Switch saved session"
+                  value={activeSession.id}
+                  onChange={(e) => onSelectSession(e.target.value)}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-semibold truncate max-w-full sm:max-w-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {dropdownSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {!isSavedSession && s.id === activeSession.id
+                        ? ' (Not saved yet)'
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              );
+            })()}
             <span className="font-mono tabular-nums ml-1">
               {presentMemberIds.size} present · {absentCount} absent
             </span>
@@ -528,6 +659,117 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+
+        {/* Tambike GPS Location Strip */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <MapPin
+              className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${
+                !settings.locationEnabled
+                  ? 'text-slate-400'
+                  : liveLocation.status === 'ready'
+                    ? 'text-teal-700 dark:text-teal-400'
+                    : liveLocation.status === 'denied' ||
+                        liveLocation.status === 'unavailable'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-slate-500'
+              }`}
+            />
+            <div className="min-w-0 flex-1">
+              {!settings.locationEnabled ? (
+                <span className="text-slate-500 dark:text-slate-400">
+                  Tambike GPS location logging is paused
+                </span>
+              ) : liveLocation.status === 'locating' ? (
+                <span className="text-slate-600 dark:text-slate-300">
+                  Detecting current Tambike spot via GPS...
+                </span>
+              ) : liveLocation.status === 'ready' ? (
+                <span className="text-slate-700 dark:text-slate-200 font-medium truncate block">
+                  Tambike spot: {currentLocationLabel}
+                  {currentAccuracyLabel ? (
+                    <span className="text-slate-400 dark:text-slate-500 font-mono tabular-nums ml-1.5">
+                      {currentAccuracyLabel}
+                    </span>
+                  ) : null}
+                </span>
+              ) : liveLocation.status === 'denied' ||
+                liveLocation.status === 'unavailable' ? (
+                <span className="text-amber-800 dark:text-amber-300">
+                  {liveLocation.errorMessage}
+                </span>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">
+                  Ready to capture GPS spot automatically on check-in
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {settings.locationEnabled && (
+              <>
+                {liveLocation.status === 'ready' &&
+                  typeof liveLocation.latitude === 'number' &&
+                  typeof liveLocation.longitude === 'number' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenLocationMap({
+                          id: 'live-spot',
+                          title: activeSession.name,
+                          subtitle: 'Current GPS check-in spot',
+                          latitude: liveLocation.latitude!,
+                          longitude: liveLocation.longitude!,
+                          accuracy: liveLocation.accuracy,
+                          locationName: liveLocation.locationName,
+                        })
+                      }
+                      className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      View Map
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  disabled={liveLocation.status === 'locating'}
+                  onClick={() => void onRefreshLocation(true)}
+                  className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      liveLocation.status === 'locating' ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>
+                    {liveLocation.status === 'denied'
+                      ? 'Allow GPS'
+                      : 'Refresh GPS'}
+                  </span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const enabling = !settings.locationEnabled;
+                onToggleLocation();
+                if (enabling) {
+                  void onRefreshLocation(true);
+                }
+              }}
+              aria-pressed={settings.locationEnabled}
+              className={`min-h-[36px] px-3 rounded-lg font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                settings.locationEnabled
+                  ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-950'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {settings.locationEnabled ? 'GPS On' : 'GPS Off'}
+            </button>
           </div>
         </div>
       </div>
@@ -596,12 +838,102 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             {/* Scanner Reticle Overlay */}
             {cameraActive && !cameraError && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8">
-                <div className="relative w-56 h-56 sm:w-64 sm:h-64">
-                  <span className="absolute top-0 left-0 w-9 h-9 border-t-4 border-l-4 border-teal-400 rounded-tl-xl" />
-                  <span className="absolute top-0 right-0 w-9 h-9 border-t-4 border-r-4 border-teal-400 rounded-tr-xl" />
-                  <span className="absolute bottom-0 left-0 w-9 h-9 border-b-4 border-l-4 border-teal-400 rounded-bl-xl" />
-                  <span className="absolute bottom-0 right-0 w-9 h-9 border-b-4 border-r-4 border-teal-400 rounded-br-xl" />
-                  <div className="absolute inset-x-3 top-1/2 h-0.5 bg-teal-400/70" />
+                <div
+                  className={`relative w-56 h-56 sm:w-64 sm:h-64 transition-transform duration-200 ${
+                    cameraBurst?.status === 'success' ? 'scale-[1.04]' : 'scale-100'
+                  }`}
+                >
+                  {(() => {
+                    const cornerColor =
+                      cameraBurst?.status === 'success'
+                        ? 'border-emerald-400'
+                        : cameraBurst?.status === 'duplicate'
+                          ? 'border-amber-400'
+                          : cameraBurst?.status === 'unknown'
+                            ? 'border-rose-400'
+                            : 'border-teal-400';
+                    return (
+                      <>
+                        <span
+                          className={`absolute top-0 left-0 w-9 h-9 border-t-4 border-l-4 rounded-tl-xl transition-colors duration-150 ${cornerColor}`}
+                        />
+                        <span
+                          className={`absolute top-0 right-0 w-9 h-9 border-t-4 border-r-4 rounded-tr-xl transition-colors duration-150 ${cornerColor}`}
+                        />
+                        <span
+                          className={`absolute bottom-0 left-0 w-9 h-9 border-b-4 border-l-4 rounded-bl-xl transition-colors duration-150 ${cornerColor}`}
+                        />
+                        <span
+                          className={`absolute bottom-0 right-0 w-9 h-9 border-b-4 border-r-4 rounded-br-xl transition-colors duration-150 ${cornerColor}`}
+                        />
+                      </>
+                    );
+                  })()}
+
+                  {/* Active Laser Sweep Line */}
+                  {cameraReady && cameraBurst?.status !== 'success' && (
+                    <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 animate-scanner-sweep">
+                      <div className="h-0.5 rounded-full bg-gradient-to-r from-transparent via-teal-300 to-transparent shadow-[0_0_12px_rgba(45,212,191,0.8)]" />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Live Scan Success / Feedback Burst Overlay */}
+            {cameraBurst && (
+              <div
+                key={cameraBurst.key}
+                className="pointer-events-none absolute inset-0 flex items-center justify-center p-6"
+              >
+                {cameraBurst.status === 'success' && (
+                  <>
+                    <div className="absolute inset-0 bg-emerald-500/30 animate-scan-flash" />
+                    <div className="absolute w-36 h-36 rounded-full border-4 border-emerald-400 animate-scan-ring" />
+                  </>
+                )}
+                <div
+                  className={`relative z-10 max-w-xs w-full rounded-2xl px-4 py-3.5 bg-slate-950/90 backdrop-blur-sm border shadow-2xl flex items-center gap-3 animate-scan-pop ${
+                    cameraBurst.status === 'success'
+                      ? 'border-emerald-400/70'
+                      : cameraBurst.status === 'duplicate'
+                        ? 'border-amber-400/70'
+                        : 'border-rose-400/70'
+                  }`}
+                >
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      cameraBurst.status === 'success'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : cameraBurst.status === 'duplicate'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-rose-500 text-white'
+                    }`}
+                  >
+                    {cameraBurst.status === 'success' ? (
+                      <CheckCircle2 className="w-6 h-6" strokeWidth={2.5} />
+                    ) : cameraBurst.status === 'duplicate' ? (
+                      <Clock className="w-5 h-5" strokeWidth={2.5} />
+                    ) : (
+                      <AlertCircle className="w-5 h-5" strokeWidth={2.5} />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 text-left">
+                    <p className="text-sm font-bold text-white truncate">
+                      {cameraBurst.title}
+                    </p>
+                    <p
+                      className={`text-xs font-medium truncate ${
+                        cameraBurst.status === 'success'
+                          ? 'text-emerald-300'
+                          : cameraBurst.status === 'duplicate'
+                            ? 'text-amber-300'
+                            : 'text-rose-300'
+                      }`}
+                    >
+                      {cameraBurst.subtitle}
+                    </p>
+                  </div>
                 </div>
               </div>
             )}
@@ -700,14 +1032,31 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={onToggleSound}
-                  aria-label={settings.soundEnabled ? 'Mute scan chime' : 'Enable scan chime'}
-                  className="min-h-[44px] min-w-[44px] rounded-xl bg-black/65 hover:bg-black/80 backdrop-blur-xs text-white inline-flex items-center justify-center cursor-pointer"
+                  onClick={() => {
+                    const enabling = !settings.soundEnabled;
+                    onToggleSound();
+                    if (enabling) {
+                      playSuccessPreviewChime();
+                    }
+                  }}
+                  aria-pressed={settings.soundEnabled}
+                  aria-label={settings.soundEnabled ? 'Mute scan sound feedback' : 'Enable scan sound feedback'}
+                  className={`min-h-[44px] px-3 rounded-xl backdrop-blur-xs text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    settings.soundEnabled
+                      ? 'bg-emerald-600/90 hover:bg-emerald-600 text-white'
+                      : 'bg-black/65 hover:bg-black/80 text-slate-300'
+                  }`}
                 >
                   {settings.soundEnabled ? (
-                    <Volume2 className="w-4 h-4" />
+                    <>
+                      <Volume2 className="w-4 h-4 shrink-0" />
+                      <span>Sound On</span>
+                    </>
                   ) : (
-                    <VolumeX className="w-4 h-4 text-slate-400" />
+                    <>
+                      <VolumeX className="w-4 h-4 shrink-0" />
+                      <span>Muted</span>
+                    </>
                   )}
                 </button>
               </div>
@@ -741,15 +1090,46 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               <span className="truncate">Manual Check-In</span>
             </button>
           </div>
+
+          {/* Offline Scan Queue Bar */}
+          {pendingScansCount > 0 && (
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CloudUpload className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-950 dark:text-amber-100 font-mono tabular-nums">
+                    {pendingScansCount} scan{pendingScansCount === 1 ? '' : 's'} queued offline
+                  </p>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-snug">
+                    {queueSyncError
+                      ? queueSyncError
+                      : isOnline
+                        ? 'Connection detected — tap Sync Now if auto-sync has not finished.'
+                        : 'Saved safely on this device. Will sync automatically when signal returns.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!isOnline || isFlushingQueue}
+                onClick={() => onFlushPendingScans()}
+                className="min-h-[40px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isFlushingQueue ? 'animate-spin' : ''}`} />
+                <span>{isFlushingQueue ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right: Latest Scan Result + Recent Activity */}
         <div className="lg:col-span-5 space-y-4">
           {feedback && (
             <div
+              key={`${feedback.status}-${feedback.title}-${cameraBurst?.key ?? ''}`}
               role="status"
               aria-live="polite"
-              className={`rounded-2xl p-4 border flex items-start gap-3 ${
+              className={`rounded-2xl p-4 border flex items-start gap-3 animate-scan-pop ${
                 feedback.status === 'success'
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
                   : feedback.status === 'duplicate'
@@ -776,6 +1156,12 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   </span>
                 </div>
                 <p className="text-xs mt-0.5 opacity-85">{feedback.subtitle}</p>
+                {feedback.locationLabel && (
+                  <p className="text-[11px] mt-1 opacity-80 inline-flex items-center gap-1 truncate max-w-full">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{feedback.locationLabel}</span>
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -801,42 +1187,85 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               </div>
             ) : (
               <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
-                {sessionRecords.slice(0, 20).map((rec) => (
-                  <li
-                    key={rec.id}
-                    className="px-4 py-3 min-h-[56px] flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                        {rec.memberName}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                        {rec.method === 'qr-camera'
-                          ? 'Camera QR'
-                          : rec.method === 'qr-image'
-                            ? 'Image QR'
-                            : 'Manual'}
-                        {rec.loggedByEmail ? ` · ${rec.loggedByEmail}` : ''}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-                        {new Date(rec.checkedInAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveRecord(rec.id)}
-                        aria-label={`Remove check-in for ${rec.memberName}`}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                {sessionRecords.slice(0, 20).map((rec) => {
+                  const recLocLabel = formatLocationLabel(rec);
+                  const hasRecCoords =
+                    typeof rec.latitude === 'number' &&
+                    typeof rec.longitude === 'number';
+                  return (
+                    <li
+                      key={rec.id}
+                      className="px-4 py-3 min-h-[56px] flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {rec.memberName}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                          {rec.method === 'qr-camera'
+                            ? 'Camera QR'
+                            : rec.method === 'qr-image'
+                              ? 'Image QR'
+                              : 'Manual'}
+                          {rec.pendingOffline
+                            ? ' · Queued offline'
+                            : rec.loggedByEmail
+                              ? ` · ${rec.loggedByEmail}`
+                              : ''}
+                        </p>
+                        {recLocLabel && (
+                          hasRecCoords ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenLocationMap({
+                                  id: rec.id,
+                                  title: rec.memberName,
+                                  subtitle: `${activeSession.name} · Check-in spot`,
+                                  latitude: rec.latitude!,
+                                  longitude: rec.longitude!,
+                                  accuracy: rec.locationAccuracy,
+                                  locationName: rec.locationName,
+                                })
+                              }
+                              className="mt-0.5 text-[11px] text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-1 max-w-full cursor-pointer"
+                            >
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{recLocLabel}</span>
+                            </button>
+                          ) : (
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 truncate max-w-full">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{recLocLabel}</span>
+                            </p>
+                          )
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-xs font-mono tabular-nums font-medium ${
+                            rec.pendingOffline
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {new Date(rec.checkedInAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveRecord(rec.id)}
+                          aria-label={`Remove check-in for ${rec.memberName}`}
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -900,6 +1329,21 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                         </p>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                           {member.role}
+                          {isAspirantRole(member.role) && (
+                            <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                              {' '}
+                              ·{' '}
+                              {Math.min(
+                                getAspirantTambikeCount(
+                                  member.id,
+                                  [...sessions, activeSession],
+                                  records
+                                ),
+                                ASPIRANT_TARGET_TAMBIKES
+                              )}
+                              /{ASPIRANT_TARGET_TAMBIKES} Tambikes
+                            </span>
+                          )}
                         </p>
                       </div>
                       {isPresent && settings.duplicateScanMode !== 'allow' ? (
@@ -928,13 +1372,26 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                                   ? res.duplicateScope === 'day'
                                     ? `${member.name} already scanned today`
                                     : `${member.name} already checked in`
-                                  : `${member.name} checked in${countSuffix}`,
-                              subtitle: member.role,
+                                  : res.promotedToOfficial
+                                    ? `${member.name} promoted to Official Member!`
+                                    : res.queuedOffline
+                                      ? `${member.name} queued offline${countSuffix}`
+                                      : `${member.name} checked in${countSuffix}`,
+                              subtitle:
+                                res.promotedToOfficial
+                                  ? `Completed ${ASPIRANT_TARGET_TAMBIKES}/${ASPIRANT_TARGET_TAMBIKES} Tambikes`
+                                  : res.queuedOffline
+                                    ? `${member.role} · Will sync to cloud when connected`
+                                    : member.role,
                               timestamp: new Date().toLocaleTimeString([], {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               }),
                               member,
+                              queuedOffline: res.queuedOffline,
+                              promotedToOfficial: res.promotedToOfficial,
+                              locationLabel:
+                                formatLocationLabel(res.record) || undefined,
                             });
                           }}
                           className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"

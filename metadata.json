@@ -1,6 +1,6 @@
 {
   "name": "PassCheck",
   "description": "Android-ready QR attendance pass generator and live camera scanner for group check-ins.",
-  "requestFramePermissions": ["camera"],
+  "requestFramePermissions": ["camera", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

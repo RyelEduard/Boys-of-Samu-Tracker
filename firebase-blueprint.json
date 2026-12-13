@@ -122,6 +122,24 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp when the session was last updated."
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Resolved Tambike or ride location name.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "latitude": {
+          "type": "number",
+          "description": "GPS latitude of the session location."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "GPS longitude of the session location."
+        },
+        "locationAccuracy": {
+          "type": "number",
+          "description": "Reported GPS accuracy radius in meters."
         }
       },
       "required": ["id", "name", "date", "eventType", "finalized", "createdByUid", "createdAt", "updatedAt"]
@@ -193,6 +211,24 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of the attendance check-in."
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Resolved location name where the check-in occurred.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "latitude": {
+          "type": "number",
+          "description": "GPS latitude captured during check-in."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "GPS longitude captured during check-in."
+        },
+        "locationAccuracy": {
+          "type": "number",
+          "description": "Reported GPS accuracy radius in meters."
         }
       },
       "required": [

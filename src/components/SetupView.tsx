@@ -7,7 +7,9 @@ import {
   FileSpreadsheet,
   Link2,
   LogOut,
+  MapPin,
   Moon,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -16,8 +18,15 @@ import {
   Vibrate,
   Volume2,
 } from 'lucide-react';
-import type { AppSettings, AttendanceRecord, Session } from '../types/attendance';
+import type {
+  AppSettings,
+  AttendanceRecord,
+  LiveLocationState,
+  LocationSnapshot,
+  Session,
+} from '../types/attendance';
 import { formatEventLabel } from '../store/useAttendanceStore';
+import { formatLocationLabel } from '../utils/location';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { SheetsModalMode } from './GoogleSheetsModal';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -26,6 +35,7 @@ interface SetupViewProps {
   currentUser: User;
   hasLegacyLocalData: boolean;
   settings: AppSettings;
+  liveLocation: LiveLocationState;
   sessions: Session[];
   records: AttendanceRecord[];
   activeSessionId: string;
@@ -37,6 +47,7 @@ interface SetupViewProps {
   onMigrateLocalData: () => Promise<boolean>;
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onRefreshLocation: (force?: boolean) => Promise<LocationSnapshot | null>;
   onSelectSession: (id: string) => void;
   onClearSessionLogs: (id: string) => void;
   onDeleteSession: (id: string) => void;
@@ -48,6 +59,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   currentUser,
   hasLegacyLocalData,
   settings,
+  liveLocation,
   sessions,
   records,
   activeSessionId,
@@ -59,6 +71,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onMigrateLocalData,
   onOpenGoogleSheets,
   onUpdateSettings,
+  onRefreshLocation,
   onSelectSession,
   onClearSessionLogs,
   onDeleteSession,
@@ -360,6 +373,78 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   }`}
                 />
               </button>
+            </div>
+
+            <div className="py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <MapPin className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Automatic GPS Tambike Location
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Attach spot name &amp; coordinates when logging check-ins
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.locationEnabled}
+                  onClick={() => {
+                    const next = !settings.locationEnabled;
+                    onUpdateSettings({ locationEnabled: next });
+                    if (next) {
+                      void onRefreshLocation(true);
+                    }
+                  }}
+                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    settings.locationEnabled
+                      ? 'bg-teal-700'
+                      : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                      settings.locationEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {settings.locationEnabled && (
+                <div className="pl-7 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span
+                    className={
+                      liveLocation.status === 'denied' ||
+                      liveLocation.status === 'unavailable'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }
+                  >
+                    {liveLocation.status === 'locating'
+                      ? 'Acquiring GPS fix...'
+                      : liveLocation.status === 'ready'
+                        ? `Current spot: ${formatLocationLabel(liveLocation)}`
+                        : liveLocation.errorMessage ||
+                          'Tap Test GPS to verify location permission.'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={liveLocation.status === 'locating'}
+                    onClick={() => void onRefreshLocation(true)}
+                    className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        liveLocation.status === 'locating' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Test GPS</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="pt-3 flex items-center justify-between gap-4">

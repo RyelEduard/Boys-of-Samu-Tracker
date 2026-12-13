@@ -1,5 +1,7 @@
+import type { MemberTambikeSummary } from '../components/TambikeTrackerView';
 import { formatEventLabel } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
+import { formatLocationLabel } from './location';
 
 export class GoogleTokenExpiredError extends Error {
   constructor(message = 'Your Google session expired. Please sign in again.') {
@@ -271,6 +273,7 @@ export function buildSessionSheetRows(
 ): string[][] {
   const sessionRecords = records.filter((r) => r.sessionId === session.id);
   const recordByMember = new Map(sessionRecords.map((r) => [r.memberId, r]));
+  const sessionLocationFallback = formatLocationLabel(session);
 
   return [
     [
@@ -279,18 +282,23 @@ export function buildSessionSheetRows(
       'Status',
       'Check-In Time',
       'Method',
+      'Location',
       'Event Type',
       'Date',
       'Session',
     ],
     ...members.map((m) => {
       const rec = recordByMember.get(m.id);
+      const recLocation = rec
+        ? formatLocationLabel(rec) || sessionLocationFallback
+        : '';
       return [
         m.name,
         m.role,
         rec ? 'Present' : 'Absent',
         rec ? new Date(rec.checkedInAt).toLocaleString() : 'Not scanned',
         rec ? rec.method : '',
+        recLocation,
         formatEventLabel(session.eventType),
         session.date,
         session.name,
@@ -311,6 +319,41 @@ export function buildRosterSheetRows(
       groupName,
       new Date(m.createdAt).toLocaleDateString(),
     ]),
+  ];
+}
+
+export function buildMonthlyTambikeSheetRows(
+  summaries: MemberTambikeSummary[],
+  monthLabel: string
+): string[][] {
+  return [
+    [
+      'Name',
+      'Role',
+      'Attended',
+      'Total Tambikes',
+      'Missed Streak',
+      'Status',
+      'Bypass Reason',
+      'Month',
+    ],
+    ...summaries.map((item) => {
+      const status = item.isExempt
+        ? 'Bypassed / Exempt'
+        : item.currentMissedStreak >= 2
+          ? 'Missed 2+ in a row'
+          : 'Active';
+      return [
+        item.member.name,
+        item.member.role,
+        String(item.monthlyAttended),
+        String(item.monthlyTotal),
+        String(item.currentMissedStreak),
+        status,
+        item.isExempt ? item.member.tambikeExemptReason || 'Excused' : '',
+        monthLabel,
+      ];
+    }),
   ];
 }
 

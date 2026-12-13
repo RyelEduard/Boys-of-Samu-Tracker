@@ -57,9 +57,29 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLocationFields(data) {
+      return (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 200)) &&
+        (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+        (!('locationAccuracy' in data) || (data.locationAccuracy is number && data.locationAccuracy >= 0 && data.locationAccuracy <= 100000));
+    }
+
     function isValidSession(data, sessionId) {
       return data.keys().hasAll(['id', 'name', 'date', 'eventType', 'finalized', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'date', 'eventType', 'finalized', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id',
+          'name',
+          'date',
+          'eventType',
+          'finalized',
+          'createdByUid',
+          'createdAt',
+          'updatedAt',
+          'locationName',
+          'latitude',
+          'longitude',
+          'locationAccuracy'
+        ]) &&
         data.id == sessionId &&
         isValidId(data.id) &&
         data.name is string &&
@@ -70,6 +90,7 @@ service cloud.firestore {
         data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
         data.eventType in ['long-ride', 'tambike', 'custom'] &&
         data.finalized is bool &&
+        isValidLocationFields(data) &&
         isValidId(data.createdByUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -82,7 +103,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'sessionId', 'memberId', 'memberCode', 'memberName',
-          'memberRole', 'method', 'loggedByUid', 'loggedByEmail', 'checkedInAt'
+          'memberRole', 'method', 'loggedByUid', 'loggedByEmail', 'checkedInAt',
+          'locationName', 'latitude', 'longitude', 'locationAccuracy'
         ]) &&
         data.id == attendanceId &&
         isValidId(data.id) &&
@@ -102,6 +124,7 @@ service cloud.firestore {
         data.memberRole.size() >= 1 &&
         data.memberRole.size() <= 80 &&
         data.method in ['qr-camera', 'qr-image', 'manual'] &&
+        isValidLocationFields(data) &&
         isValidId(data.loggedByUid) &&
         data.loggedByEmail is string &&
         data.loggedByEmail.size() >= 3 &&
@@ -192,7 +215,17 @@ service cloud.firestore {
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'date', 'eventType', 'finalized', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'date',
+          'eventType',
+          'finalized',
+          'locationName',
+          'latitude',
+          'longitude',
+          'locationAccuracy',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(sessionId) && isSignedIn();
     }
 

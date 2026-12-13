@@ -4,6 +4,23 @@ export type EventType = 'long-ride' | 'tambike' | 'custom';
 
 export type DuplicateScanMode = 'block-session' | 'block-day' | 'allow';
 
+export interface LocationSnapshot {
+  latitude: number;
+  longitude: number;
+  locationAccuracy?: number;
+  locationName?: string;
+}
+
+export interface LiveLocationState {
+  status: 'idle' | 'locating' | 'ready' | 'denied' | 'unavailable';
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+  locationName?: string;
+  updatedAt?: number;
+  errorMessage?: string;
+}
+
 export interface Member {
   id: string;
   code: string;
@@ -24,6 +41,10 @@ export interface Session {
   date: string;
   eventType: EventType;
   finalized?: boolean;
+  locationName?: string;
+  latitude?: number;
+  longitude?: number;
+  locationAccuracy?: number;
   createdByUid?: string;
   createdAt: string;
   updatedAt?: string;
@@ -38,14 +59,37 @@ export interface AttendanceRecord {
   memberRole: string;
   checkedInAt: string;
   method: CheckInMethod;
+  locationName?: string;
+  latitude?: number;
+  longitude?: number;
+  locationAccuracy?: number;
   loggedByUid?: string;
   loggedByEmail?: string;
+  pendingOffline?: boolean;
+}
+
+export interface PendingScanItem {
+  id: string;
+  session: Session;
+  memberId: string;
+  memberCode: string;
+  memberName: string;
+  memberRole: string;
+  method: CheckInMethod;
+  locationName?: string;
+  latitude?: number;
+  longitude?: number;
+  locationAccuracy?: number;
+  loggedByUid: string;
+  loggedByEmail: string;
+  queuedAt: string;
 }
 
 export interface AppSettings {
   groupName: string;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
+  locationEnabled: boolean;
   theme: 'light' | 'dark';
   duplicateScanMode: DuplicateScanMode;
   linkedSheetId?: string;
@@ -60,4 +104,7 @@ export interface ScanFeedback {
   subtitle: string;
   timestamp: string;
   member?: Member;
+  queuedOffline?: boolean;
+  promotedToOfficial?: boolean;
+  locationLabel?: string;
 }

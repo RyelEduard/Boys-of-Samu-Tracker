@@ -10,8 +10,16 @@ import {
   sanitizeFilename,
 } from '../utils/qr';
 
+import {
+  ASPIRANT_TARGET_TAMBIKES,
+  DEFAULT_MEMBER_ROLE,
+  MEMBER_ROLE_OPTIONS,
+  normalizeMemberRole,
+} from '../utils/roles';
+
 interface QrPassModalProps {
   member: Member | null;
+  aspirantTambikes?: number;
   groupName: string;
   onClose: () => void;
   onUpdate: (id: string, patch: { name: string; role: string }) => void;
@@ -20,6 +28,7 @@ interface QrPassModalProps {
 
 export const QrPassModal: React.FC<QrPassModalProps> = ({
   member,
+  aspirantTambikes,
   groupName,
   onClose,
   onUpdate,
@@ -30,13 +39,13 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nameInput, setNameInput] = useState('');
-  const [roleInput, setRoleInput] = useState('');
+  const [roleInput, setRoleInput] = useState<string>(DEFAULT_MEMBER_ROLE);
   const [shareFeedback, setShareFeedback] = useState('');
 
   useEffect(() => {
     if (!member) return;
     setNameInput(member.name);
-    setRoleInput(member.role);
+    setRoleInput(normalizeMemberRole(member.role));
     setIsEditing(false);
     setConfirmDelete(false);
     setShareFeedback('');
@@ -102,7 +111,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
     if (!nameInput.trim()) return;
     onUpdate(member.id, {
       name: nameInput,
-      role: roleInput,
+      role: roleInput || DEFAULT_MEMBER_ROLE,
     });
     setIsEditing(false);
   };
@@ -131,6 +140,13 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {member.role}
+              {aspirantTambikes !== undefined && (
+                <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                  {' '}
+                  · {Math.min(aspirantTambikes, ASPIRANT_TARGET_TAMBIKES)}/
+                  {ASPIRANT_TARGET_TAMBIKES} Tambikes
+                </span>
+              )}
             </p>
           </div>
           <button
@@ -159,16 +175,28 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                <label
+                  htmlFor="edit-member-role-select"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
                   Role / Subgroup
                 </label>
-                <input
-                  type="text"
+                <select
+                  id="edit-member-role-select"
                   value={roleInput}
                   onChange={(e) => setRoleInput(e.target.value)}
-                  placeholder="Member"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {MEMBER_ROLE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                  {!MEMBER_ROLE_OPTIONS.includes(
+                    roleInput as (typeof MEMBER_ROLE_OPTIONS)[number]
+                  ) &&
+                    roleInput && <option value={roleInput}>{roleInput}</option>}
+                </select>
               </div>
               <div className="flex items-center gap-3 pt-2">
                 <button

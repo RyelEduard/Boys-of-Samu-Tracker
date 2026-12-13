@@ -15,6 +15,41 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+function playTone(
+  ctx: AudioContext,
+  freq: number,
+  startOffset: number,
+  duration: number,
+  peakGain: number,
+  type: OscillatorType = 'sine'
+): void {
+  const start = ctx.currentTime + startOffset;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(peakGain, start + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+  osc.start(start);
+  osc.stop(start + duration + 0.02);
+}
+
+export function playSuccessPreviewChime(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    playTone(ctx, 880, 0, 0.14, 0.12, 'sine');
+    playTone(ctx, 1318.51, 0.08, 0.22, 0.14, 'sine');
+  } catch {
+    // Ignore Web Audio autoplay restrictions
+  }
+}
+
 export function triggerScanFeedback(
   status: 'success' | 'duplicate' | 'unknown',
   options: { soundEnabled: boolean; vibrationEnabled: boolean }
@@ -22,7 +57,7 @@ export function triggerScanFeedback(
   if (options.vibrationEnabled && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try {
       if (status === 'success') {
-        navigator.vibrate(60);
+        navigator.vibrate([45, 35, 65]);
       } else if (status === 'duplicate') {
         navigator.vibrate([35, 45, 35]);
       } else {
@@ -38,38 +73,15 @@ export function triggerScanFeedback(
       const ctx = getAudioContext();
       if (!ctx) return;
 
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
       if (status === 'success') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(660, now);
-        osc.frequency.exponentialRampToValueAtTime(988, now + 0.08);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-        osc.start(now);
-        osc.stop(now + 0.23);
+        // Crisp two-note ascending confirmation chime (A5 -> E6)
+        playTone(ctx, 880, 0, 0.14, 0.13, 'sine');
+        playTone(ctx, 1318.51, 0.075, 0.26, 0.15, 'sine');
       } else if (status === 'duplicate') {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(520, now);
-        osc.frequency.setValueAtTime(440, now + 0.08);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(0.11, now + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-        osc.start(now);
-        osc.stop(now + 0.19);
+        playTone(ctx, 523.25, 0, 0.1, 0.1, 'triangle');
+        playTone(ctx, 440, 0.085, 0.14, 0.1, 'triangle');
       } else {
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(240, now);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(0.09, now + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-        osc.start(now);
-        osc.stop(now + 0.21);
+        playTone(ctx, 240, 0, 0.19, 0.09, 'sawtooth');
       }
     } catch {
       // Ignore Web Audio autoplay restrictions

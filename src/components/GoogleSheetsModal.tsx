@@ -28,6 +28,7 @@ import {
 } from '../utils/googleAuth';
 import {
   APPS_SCRIPT_TEMPLATE,
+  buildMonthlyTambikeSheetRows,
   buildRosterSheetRows,
   buildSessionSheetRows,
   createAttendanceSpreadsheet,
@@ -46,8 +47,13 @@ import {
   type SpreadsheetMetadata,
 } from '../utils/googleSheets';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import type { MemberTambikeSummary } from './TambikeTrackerView';
 
-export type SheetsModalMode = 'sync-session' | 'sync-roster' | 'import-roster';
+export type SheetsModalMode =
+  | 'sync-session'
+  | 'sync-roster'
+  | 'sync-tambike-monthly'
+  | 'import-roster';
 type ConnectionMethod = 'direct' | 'oauth';
 
 interface DirectSheetLinkPayload {
@@ -65,6 +71,8 @@ interface GoogleSheetsModalProps {
   members: Member[];
   activeSession: Session;
   records: AttendanceRecord[];
+  tambikeSummaries?: MemberTambikeSummary[];
+  tambikeMonthLabel?: string;
   groupName: string;
   linkedSheetId?: string;
   linkedSheetTitle?: string;
@@ -86,6 +94,8 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
   members,
   activeSession,
   records,
+  tambikeSummaries = [],
+  tambikeMonthLabel = '',
   groupName,
   linkedSheetId,
   linkedSheetTitle,
@@ -144,10 +154,13 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
   const defaultTabForMode = useCallback(
     (m: SheetsModalMode) => {
       if (m === 'sync-roster') return 'Group Roster';
+      if (m === 'sync-tambike-monthly') {
+        return `Tambike · ${tambikeMonthLabel || 'Monthly'}`.slice(0, 90);
+      }
       const label = formatEventLabel(activeSession.eventType);
       return `${label} ${activeSession.date}`.slice(0, 90);
     },
-    [activeSession.date, activeSession.eventType]
+    [activeSession.date, activeSession.eventType, tambikeMonthLabel]
   );
 
   const onLinkSheetRef = useRef(onLinkSheet);
@@ -612,7 +625,12 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     const rows =
       mode === 'sync-roster'
         ? buildRosterSheetRows(members, groupName)
-        : buildSessionSheetRows(members, activeSession, records);
+        : mode === 'sync-tambike-monthly'
+          ? buildMonthlyTambikeSheetRows(
+              tambikeSummaries,
+              tambikeMonthLabel || 'Monthly'
+            )
+          : buildSessionSheetRows(members, activeSession, records);
 
     if (connectionMethod === 'direct') {
       const cleanScript = appsScriptUrl?.trim() || '';
@@ -711,6 +729,10 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
   const sessionRecords = records.filter((r) => r.sessionId === activeSession.id);
   const presentCount = sessionRecords.length;
   const absentCount = Math.max(0, members.length - presentCount);
+  const tambikeFlaggedCount = tambikeSummaries.filter((s) => s.isFlagged).length;
+  const tambikeExemptCount = tambikeSummaries.filter((s) => s.isExempt).length;
+  const targetRowCount =
+    mode === 'sync-tambike-monthly' ? tambikeSummaries.length : members.length;
   const existingTabMatch = metadata?.sheets.some(
     (s) => s.title.toLowerCase() === targetTabTitle.trim().toLowerCase()
   );
@@ -772,7 +794,9 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           </div>
         </div>
 
-        {(mode === 'sync-session' || mode === 'sync-roster') && (
+        {(mode === 'sync-session' ||
+          mode === 'sync-roster' ||
+          mode === 'sync-tambike-monthly') && (
           <div className="space-y-4">
             {connectionMethod === 'direct' && !canSyncDirect ? (
               <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-3">
@@ -833,6 +857,15 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                         {members.length} total rows · {presentCount} Present · {absentCount} Absent
                       </p>
                     </>
+                  ) : mode === 'sync-tambike-monthly' ? (
+                    <>
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        Monthly Tambike Summary: {tambikeMonthLabel || 'Current Month'}
+                      </p>
+                      <p className="font-mono tabular-nums">
+                        {tambikeSummaries.length} members · {tambikeFlaggedCount} missed 2+ · {tambikeExemptCount} bypassed
+                      </p>
+                    </>
                   ) : (
                     <>
                       <p className="font-semibold text-slate-900 dark:text-white">
@@ -847,7 +880,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
 
                 <button
                   type="button"
-                  disabled={members.length === 0 || !targetTabTitle.trim()}
+                  disabled={targetRowCount === 0 || !targetTabTitle.trim()}
                   onClick={() => setConfirmingSync(true)}
                   className="w-full min-h-[48px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
@@ -862,8 +895,8 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                 </h3>
                 <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
                   {existingTabMatch
-                    ? `This will clear columns A:Z and overwrite tab "${targetTabTitle.trim()}" in "${metadata.title}" with ${members.length} row(s).`
-                    : `This will create or update tab "${targetTabTitle.trim()}" in "${metadata.title}" and write ${members.length} row(s).`}
+                    ? `This will clear columns A:Z and overwrite tab "${targetTabTitle.trim()}" in "${metadata.title}" with ${targetRowCount} row(s).`
+                    : `This will create or update tab "${targetTabTitle.trim()}" in "${metadata.title}" and write ${targetRowCount} row(s).`}
                 </p>
                 <div className="flex items-center gap-2.5 pt-1">
                   <button
@@ -961,7 +994,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                       onChange={(e) => setRoleCol(Number(e.target.value))}
                       className="w-full min-h-[40px] px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                     >
-                      <option value={-1}>None (Member)</option>
+                      <option value={-1}>None (Official Member)</option>
                       {(previewRows[0] ?? []).map((cell, idx) => (
                         <option key={idx} value={idx}>
                           Col {idx + 1}: {cell || '(empty)'}
@@ -1102,10 +1135,11 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
 
           {/* Action Mode Tabs */}
           {(connectionMethod === 'direct' || !needsAuth) && (
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start w-fit">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start w-fit max-w-full">
               {(
                 [
                   { id: 'sync-session', label: 'Sync Attendance' },
+                  { id: 'sync-tambike-monthly', label: 'Tambike Summary' },
                   { id: 'sync-roster', label: 'Sync Roster' },
                   { id: 'import-roster', label: 'Import Members' },
                 ] as const

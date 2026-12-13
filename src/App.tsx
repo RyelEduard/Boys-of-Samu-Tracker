@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { APIProvider, useApiIsLoaded } from '@vis.gl/react-google-maps';
 import {
+  AlertTriangle,
   ClipboardList,
   Coffee,
   FileSpreadsheet,
@@ -14,6 +16,7 @@ import {
   SlidersHorizontal,
   Sun,
   Users,
+  X,
 } from 'lucide-react';
 import { AdminAuthScreen } from './components/AdminAuthScreen';
 import {
@@ -27,11 +30,18 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScannerView } from './components/ScannerView';
 import { SetupView } from './components/SetupView';
 import {
+  TambikeMapModal,
+  type MapPinPoint,
+} from './components/TambikeMapModal';
+import {
   computeTambikeSummaries,
+  formatMonthLabel,
   getCountedTambikeSessions,
+  type MemberTambikeSummary,
   TambikeTrackerView,
 } from './components/TambikeTrackerView';
 import { todayIsoDate, useAttendanceStore } from './store/useAttendanceStore';
+import type { AttendanceRecord, Session } from './types/attendance';
 import {
   clearCachedAccessToken,
   googleSignIn,
@@ -39,7 +49,32 @@ import {
 
 type NavTab = 'scan' | 'members' | 'logs' | 'tambikes' | 'setup';
 
-export default function App() {
+const GOOGLE_MAPS_API_KEY =
+  (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
+
+function MapsGeocodingSync({
+  status,
+  hasCoords,
+  hasName,
+  onSyncName,
+}: {
+  status: string;
+  hasCoords: boolean;
+  hasName: boolean;
+  onSyncName: () => void;
+}) {
+  const isLoaded = useApiIsLoaded();
+
+  useEffect(() => {
+    if (isLoaded && status === 'ready' && hasCoords && !hasName) {
+      onSyncName();
+    }
+  }, [hasCoords, hasName, isLoaded, onSyncName, status]);
+
+  return null;
+}
+
+function AppWorkspace() {
   const [activeTab, setActiveTab] = useState<NavTab>('members');
   const store = useAttendanceStore();
 
@@ -47,6 +82,33 @@ export default function App() {
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
   const [sheetsModalMode, setSheetsModalMode] =
     useState<SheetsModalMode>('sync-session');
+  const [tambikeExportState, setTambikeExportState] = useState<{
+    monthLabel: string;
+    summaries: MemberTambikeSummary[];
+  } | null>(null);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
+  const [mapModalState, setMapModalState] = useState<{
+    isOpen: boolean;
+    heading: string;
+    subheading?: string;
+    primaryPoint: MapPinPoint | null;
+    extraPoints: MapPinPoint[];
+  }>({
+    isOpen: false,
+    heading: '',
+    primaryPoint: null,
+    extraPoints: [],
+  });
+
+  useEffect(() => {
+    const handleQuota = () => {
+      setGmpQuotaExceeded(true);
+      setQuotaBannerDismissed(false);
+    };
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
 
   const needsGoogleAuth = !store.user || !hasGoogleToken;
 
@@ -113,15 +175,110 @@ export default function App() {
     [store.sessions, store.records]
   );
 
-  const flaggedTambikeCount = useMemo(() => {
-    const summaries = computeTambikeSummaries(
+  const currentMonthSummaries = useMemo(() => {
+    return computeTambikeSummaries(
       store.members,
       countedTambikes,
       store.records,
       todayIsoDate().slice(0, 7)
     );
-    return summaries.filter((s) => s.isFlagged).length;
   }, [countedTambikes, store.members, store.records]);
+
+  const flaggedTambikeCount = useMemo(
+    () => currentMonthSummaries.filter((s) => s.isFlagged).length,
+    [currentMonthSummaries]
+  );
+
+  const handleSyncTambikeMonthly = useCallback(
+    (monthLabel: string, summaries: MemberTambikeSummary[]) => {
+      setTambikeExportState({ monthLabel, summaries });
+      setSheetsModalMode('sync-tambike-monthly');
+      setSheetsModalOpen(true);
+    },
+    []
+  );
+
+  const handleOpenLocationMap = useCallback((point: MapPinPoint) => {
+    setMapModalState({
+      isOpen: true,
+      heading: point.title,
+      subheading: point.subtitle,
+      primaryPoint: point,
+      extraPoints: [],
+    });
+  }, []);
+
+  const handleOpenSessionMap = useCallback(
+    (session: Session, focusRecord?: AttendanceRecord) => {
+      const sessionLocRecords = store.records.filter(
+        (r) =>
+          r.sessionId === session.id &&
+          typeof r.latitude === 'number' &&
+          typeof r.longitude === 'number'
+      );
+
+      const recordPoints: MapPinPoint[] = sessionLocRecords.map((r) => ({
+        id: r.id,
+        title: r.memberName,
+        subtitle: session.name,
+        latitude: r.latitude!,
+        longitude: r.longitude!,
+        accuracy: r.locationAccuracy,
+        locationName: r.locationName,
+      }));
+
+      let primary: MapPinPoint | null = null;
+      if (
+        focusRecord &&
+        typeof focusRecord.latitude === 'number' &&
+        typeof focusRecord.longitude === 'number'
+      ) {
+        primary = {
+          id: focusRecord.id,
+          title: focusRecord.memberName,
+          subtitle: session.name,
+          latitude: focusRecord.latitude,
+          longitude: focusRecord.longitude,
+          accuracy: focusRecord.locationAccuracy,
+          locationName: focusRecord.locationName,
+        };
+      } else if (
+        typeof session.latitude === 'number' &&
+        typeof session.longitude === 'number'
+      ) {
+        primary = {
+          id: `session-${session.id}`,
+          title: session.name,
+          subtitle: session.date,
+          latitude: session.latitude,
+          longitude: session.longitude,
+          accuracy: session.locationAccuracy,
+          locationName: session.locationName,
+        };
+      } else if (recordPoints.length > 0) {
+        primary = recordPoints[0];
+      }
+
+      if (!primary) return;
+
+      setMapModalState({
+        isOpen: true,
+        heading: focusRecord ? `${focusRecord.memberName} Check-In` : session.name,
+        subheading: focusRecord ? `${session.name} · ${session.date}` : session.date,
+        primaryPoint: primary,
+        extraPoints: recordPoints,
+      });
+    },
+    [store.records]
+  );
+
+  const handleCloseMapModal = useCallback(() => {
+    setMapModalState((prev) => ({ ...prev, isOpen: false }));
+  }, []);
+
+  const handleRefreshNameSync = useCallback(() => {
+    void store.refreshCurrentLocation(false);
+  }, [store.refreshCurrentLocation]);
 
   if (!store.authReady || !store.user) {
     return (
@@ -163,7 +320,53 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col md:flex-row">
-      <OfflineIndicator />
+      {GOOGLE_MAPS_API_KEY && (
+        <MapsGeocodingSync
+          status={store.liveLocation.status}
+          hasCoords={
+            typeof store.liveLocation.latitude === 'number' &&
+            typeof store.liveLocation.longitude === 'number'
+          }
+          hasName={Boolean(store.liveLocation.locationName)}
+          onSyncName={handleRefreshNameSync}
+        />
+      )}
+
+      {gmpQuotaExceeded && !quotaBannerDismissed && (
+        <div
+          role="alert"
+          className="fixed top-0 inset-x-0 z-50 bg-amber-50 dark:bg-amber-950 border-b border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-100 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <p className="truncate">
+              Google Maps Platform free demo quota limit reached — GPS coordinates continue saving locally.{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold underline"
+              >
+                Learn how to resolve quota errors
+              </a>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuotaBannerDismissed(true)}
+            aria-label="Dismiss Google Maps quota notice"
+            className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-amber-200/50 dark:hover:bg-amber-900 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <OfflineIndicator
+        pendingCount={store.pendingScans.length}
+        isFlushing={store.isFlushingQueue}
+        onSyncNow={store.flushPendingScans}
+      />
 
       {/* Desktop Navigation Rail */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
@@ -263,7 +466,11 @@ export default function App() {
               type="button"
               onClick={() =>
                 openGoogleSheets(
-                  activeTab === 'members' ? 'import-roster' : 'sync-session'
+                  activeTab === 'members'
+                    ? 'import-roster'
+                    : activeTab === 'tambikes'
+                      ? 'sync-tambike-monthly'
+                      : 'sync-session'
                 )
               }
               className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
@@ -310,6 +517,8 @@ export default function App() {
           {activeTab === 'members' && (
             <MembersView
               members={store.members}
+              sessions={store.sessions}
+              records={store.records}
               groupName={store.settings.groupName}
               onAddMember={store.addMember}
               onBulkAddMembers={store.bulkAddMembers}
@@ -330,6 +539,11 @@ export default function App() {
               activeSession={store.activeSession}
               records={store.records}
               settings={store.settings}
+              liveLocation={store.liveLocation}
+              pendingScansCount={store.pendingScans.length}
+              isFlushingQueue={store.isFlushingQueue}
+              queueSyncError={store.queueSyncError}
+              onFlushPendingScans={store.flushPendingScans}
               onSelectSession={store.setActiveSession}
               onSelectEventSession={store.selectOrCreateEventSession}
               onCreateSession={(name, date) => store.createSession(name, date)}
@@ -343,6 +557,13 @@ export default function App() {
                   soundEnabled: !store.settings.soundEnabled,
                 })
               }
+              onToggleLocation={() =>
+                store.updateSettings({
+                  locationEnabled: !store.settings.locationEnabled,
+                })
+              }
+              onRefreshLocation={store.refreshCurrentLocation}
+              onOpenLocationMap={handleOpenLocationMap}
               onGoToMembers={() => setActiveTab('members')}
               onGoToLogs={() => setActiveTab('logs')}
             />
@@ -363,6 +584,7 @@ export default function App() {
               }
               onRemoveRecord={store.removeAttendanceRecord}
               onOpenGoogleSheets={openGoogleSheets}
+              onOpenSessionMap={handleOpenSessionMap}
             />
           )}
 
@@ -372,6 +594,8 @@ export default function App() {
               sessions={store.sessions}
               records={store.records}
               onSetTambikeExempt={store.setMemberTambikeExempt}
+              onSyncMonthlyToSheets={handleSyncTambikeMonthly}
+              onOpenSessionMap={handleOpenSessionMap}
             />
           )}
 
@@ -380,6 +604,7 @@ export default function App() {
               currentUser={store.user}
               hasLegacyLocalData={store.hasLegacyLocalData}
               settings={store.settings}
+              liveLocation={store.liveLocation}
               sessions={store.sessions}
               records={store.records}
               activeSessionId={store.activeSession.id}
@@ -391,6 +616,7 @@ export default function App() {
               onMigrateLocalData={store.migrateLocalDataToCloud}
               onOpenGoogleSheets={openGoogleSheets}
               onUpdateSettings={store.updateSettings}
+              onRefreshLocation={store.refreshCurrentLocation}
               onSelectSession={store.setActiveSession}
               onClearSessionLogs={store.clearSessionLogs}
               onDeleteSession={store.deleteSession}
@@ -409,6 +635,13 @@ export default function App() {
         members={store.members}
         activeSession={store.activeSession}
         records={store.records}
+        tambikeSummaries={
+          tambikeExportState?.summaries ?? currentMonthSummaries
+        }
+        tambikeMonthLabel={
+          tambikeExportState?.monthLabel ??
+          formatMonthLabel(todayIsoDate().slice(0, 7))
+        }
         groupName={store.settings.groupName}
         linkedSheetId={store.settings.linkedSheetId}
         linkedSheetTitle={store.settings.linkedSheetTitle}
@@ -420,6 +653,16 @@ export default function App() {
         onAuthUpdated={handleSheetsAuthUpdated}
         onSignedOut={handleSignedOutSheets}
         onClose={handleCloseSheetsModal}
+      />
+
+      <TambikeMapModal
+        isOpen={mapModalState.isOpen}
+        heading={mapModalState.heading}
+        subheading={mapModalState.subheading}
+        primaryPoint={mapModalState.primaryPoint}
+        extraPoints={mapModalState.extraPoints}
+        hasMapsApiKey={Boolean(GOOGLE_MAPS_API_KEY)}
+        onClose={handleCloseMapModal}
       />
 
       {/* Android Mobile Fixed Bottom Tab Bar (60px height) */}
@@ -462,5 +705,20 @@ export default function App() {
         </div>
       </nav>
     </div>
+  );
+}
+
+export default function App() {
+  if (!GOOGLE_MAPS_API_KEY) {
+    return <AppWorkspace />;
+  }
+
+  return (
+    <APIProvider
+      apiKey={GOOGLE_MAPS_API_KEY}
+      libraries={['marker', 'geocoding']}
+    >
+      <AppWorkspace />
+    </APIProvider>
   );
 }

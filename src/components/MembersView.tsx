@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Member } from '../types/attendance';
+import type { AttendanceRecord, Member, Session } from '../types/attendance';
 import {
   downloadAllPassesZip,
   downloadDataUrl,
@@ -19,11 +19,20 @@ import {
   renderQrDataUrl,
   sanitizeFilename,
 } from '../utils/qr';
+import {
+  ASPIRANT_TARGET_TAMBIKES,
+  DEFAULT_MEMBER_ROLE,
+  getAspirantTambikeCount,
+  isAspirantRole,
+  MEMBER_ROLE_OPTIONS,
+} from '../utils/roles';
 import type { SheetsModalMode } from './GoogleSheetsModal';
 import { QrPassModal } from './QrPassModal';
 
 interface MembersViewProps {
   members: Member[];
+  sessions: Session[];
+  records: AttendanceRecord[];
   groupName: string;
   onAddMember: (input: { name: string; role?: string }) => void;
   onBulkAddMembers: (rawText: string) => Promise<number> | number;
@@ -66,6 +75,8 @@ const MemberQrThumb: React.FC<{ member: Member }> = ({ member }) => {
 
 export const MembersView: React.FC<MembersViewProps> = ({
   members,
+  sessions,
+  records,
   groupName,
   onAddMember,
   onBulkAddMembers,
@@ -81,7 +92,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [showBulkModal, setShowBulkModal] = useState(false);
 
   const [name, setName] = useState('');
-  const [role, setRole] = useState('');
+  const [role, setRole] = useState<string>(DEFAULT_MEMBER_ROLE);
   const [bulkText, setBulkText] = useState('');
 
   const [isZipping, setIsZipping] = useState(false);
@@ -101,9 +112,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onAddMember({ name, role });
+    onAddMember({ name, role: role || DEFAULT_MEMBER_ROLE });
     setName('');
-    setRole('');
+    setRole(DEFAULT_MEMBER_ROLE);
     setShowAddModal(false);
   };
 
@@ -295,6 +306,17 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   </h3>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
                     {member.role}
+                    {isAspirantRole(member.role) && (
+                      <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                        {' '}
+                        ·{' '}
+                        {Math.min(
+                          getAspirantTambikeCount(member.id, sessions, records),
+                          ASPIRANT_TARGET_TAMBIKES
+                        )}
+                        /{ASPIRANT_TARGET_TAMBIKES} Tambikes
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -363,16 +385,27 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                <label
+                  htmlFor="add-member-role-select"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
                   Role / Subgroup
                 </label>
-                <input
-                  type="text"
+                <select
+                  id="add-member-role-select"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  placeholder="Member"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {MEMBER_ROLE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Defaults to Official Member. Aspirants auto-promote after 2 Tambikes.
+                </p>
               </div>
               <div className="flex items-center gap-3 pt-2">
                 <button
@@ -420,7 +453,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
               Enter one member per line. Optionally separate role with a comma (e.g.{' '}
-              <span className="font-mono">Alex Chen, Team Lead</span>).
+              <span className="font-mono">Alex Chen, Aspirant</span>). Leave role blank for Official Member.
             </p>
             <form onSubmit={handleBulkSubmit} className="space-y-4">
               <textarea
@@ -428,7 +461,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 required
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
-                placeholder={'Alex Chen, Team Lead\nMaya Patel, Member\nSamir Haddad, Logistics'}
+                placeholder={'Alex Chen, Chairman / BOD\nMaya Patel, Official Member\nSamir Haddad, Aspirant'}
                 className="w-full p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
               />
               <div className="flex items-center gap-3">
@@ -454,6 +487,11 @@ export const MembersView: React.FC<MembersViewProps> = ({
       {/* Full QR Pass Modal */}
       <QrPassModal
         member={selectedMember}
+        aspirantTambikes={
+          selectedMember && isAspirantRole(selectedMember.role)
+            ? getAspirantTambikeCount(selectedMember.id, sessions, records)
+            : undefined
+        }
         groupName={groupName}
         onClose={() => setSelectedMemberId(null)}
         onUpdate={onUpdateMember}
