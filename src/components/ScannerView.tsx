@@ -602,11 +602,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0 max-w-full">
       {/* Event Type + Auto-Filled Date Selector */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-2.5 flex-1">
+          <div className="space-y-2.5 flex-1 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Select Event Type &amp; Date (Unscanned members auto-marked Absent)
@@ -667,33 +667,35 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
 
           {/* Live Present / Absent + Jump to Attendance Log */}
-          <div className="flex items-center justify-between lg:justify-end gap-5 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Present</p>
-              <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
-                {presentCount}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Absent</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
-                {absentCount}
-              </p>
-            </div>
-            {exemptCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-x-4 gap-y-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-4">
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Exempt</p>
-                <p className="text-xl font-bold text-teal-700 dark:text-teal-400 font-mono tabular-nums">
-                  {exemptCount}
+                <p className="text-xs text-slate-500 dark:text-slate-400">Present</p>
+                <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                  {presentCount}
                 </p>
               </div>
-            )}
-            <div className="flex items-center gap-2 shrink-0">
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Absent</p>
+                <p className="text-xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
+                  {absentCount}
+                </p>
+              </div>
+              {exemptCount > 0 && (
+                <div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Exempt</p>
+                  <p className="text-xl font-bold text-teal-700 dark:text-teal-400 font-mono tabular-nums">
+                    {exemptCount}
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               {!isScanOnlyMode && (
                 <button
                   type="button"
                   onClick={onGoToLogs}
-                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
                 >
                   <ClipboardList className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
                   <span>Attendance Log</span>
@@ -703,7 +705,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 <button
                   type="button"
                   onClick={onToggleScanOnlyMode}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <Camera className="w-4 h-4 text-teal-400 shrink-0" />
                   <span>Scan-Only</span>
@@ -727,7 +729,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   aria-label="Switch saved session"
                   value={activeSession.id}
                   onChange={(e) => onSelectSession(e.target.value)}
-                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-semibold truncate max-w-full sm:max-w-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-semibold truncate w-full sm:w-auto min-w-0 max-w-full sm:max-w-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
                 >
                   {dropdownSessions.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -740,17 +742,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 </select>
               );
             })()}
-            <span className="font-mono tabular-nums ml-1">
+            <span className="font-mono tabular-nums">
               {presentCount} present · {absentCount} absent
               {exemptCount > 0 ? ` · ${exemptCount} exempt` : ''}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="shrink-0 font-medium text-slate-600 dark:text-slate-300">
               Same-day scan:
             </span>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl max-w-full">
               {(
                 [
                   { id: 'block-session', label: '1 / Session' },
@@ -762,7 +764,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeDuplicateScanMode(opt.id)}
-                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[30px] px-2 sm:px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
                     settings.duplicateScanMode === opt.id
                       ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -821,7 +823,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {settings.locationEnabled && (
               <>
                 {liveLocation.status === 'ready' &&
@@ -1095,38 +1097,38 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             )}
 
             {/* Bottom Thumb Controls inside Viewfinder */}
-            <div className="absolute bottom-3 inset-x-3 flex items-center justify-between gap-2">
+            <div className="absolute bottom-3 inset-x-2.5 sm:inset-x-3 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setCameraActive((prev) => !prev)}
-                className="min-h-[44px] px-4 rounded-xl bg-black/65 hover:bg-black/80 backdrop-blur-xs text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 rounded-xl bg-black/65 hover:bg-black/80 backdrop-blur-xs text-white text-xs font-semibold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer"
               >
                 {cameraActive ? (
                   <>
-                    <CameraOff className="w-4 h-4" />
+                    <CameraOff className="w-4 h-4 shrink-0" />
                     <span>Pause</span>
                   </>
                 ) : (
                   <>
-                    <Camera className="w-4 h-4" />
+                    <Camera className="w-4 h-4 shrink-0" />
                     <span>Resume Camera</span>
                   </>
                 )}
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 {torchSupported && cameraActive && (
                   <button
                     type="button"
                     onClick={handleToggleTorch}
                     aria-label={torchOn ? 'Turn off flashlight' : 'Turn on flashlight'}
-                    className={`min-h-[44px] min-w-[44px] px-3 rounded-xl backdrop-blur-xs text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`min-h-[42px] min-w-[42px] sm:min-h-[44px] sm:min-w-[44px] px-2.5 sm:px-3 rounded-xl backdrop-blur-xs text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                       torchOn
                         ? 'bg-amber-500 text-slate-950'
                         : 'bg-black/65 hover:bg-black/80 text-white'
                     }`}
                   >
-                    <Flashlight className="w-4 h-4" />
+                    <Flashlight className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Light</span>
                   </button>
                 )}
@@ -1137,9 +1139,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))
                   }
                   aria-label="Switch front or rear camera"
-                  className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-black/65 hover:bg-black/80 backdrop-blur-xs text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-[42px] min-w-[42px] sm:min-h-[44px] sm:min-w-[44px] px-2.5 sm:px-3 rounded-xl bg-black/65 hover:bg-black/80 backdrop-blur-xs text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 shrink-0" />
                   <span className="hidden sm:inline">Flip</span>
                 </button>
 
@@ -1154,7 +1156,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   }}
                   aria-pressed={settings.soundEnabled}
                   aria-label={settings.soundEnabled ? 'Mute scan sound feedback' : 'Enable scan sound feedback'}
-                  className={`min-h-[44px] px-3 rounded-xl backdrop-blur-xs text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`min-h-[42px] sm:min-h-[44px] px-2.5 sm:px-3 rounded-xl backdrop-blur-xs text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     settings.soundEnabled
                       ? 'bg-emerald-600/90 hover:bg-emerald-600 text-white'
                       : 'bg-black/65 hover:bg-black/80 text-slate-300'
