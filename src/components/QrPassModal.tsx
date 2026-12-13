@@ -23,8 +23,21 @@ interface QrPassModalProps {
   groupName: string;
   onClose: () => void;
   onOpenHistory?: (member: Member) => void;
-  onUpdate: (id: string, patch: { name: string; role: string }) => void;
+  onUpdate: (
+    id: string,
+    patch: {
+      name: string;
+      role: string;
+      tambikeExempt?: boolean;
+      tambikeExemptReason?: string;
+    }
+  ) => void;
   onDelete: (id: string) => void;
+  onSetTambikeExempt?: (
+    memberId: string,
+    exempt: boolean,
+    reason?: string
+  ) => Promise<void> | void;
 }
 
 export const QrPassModal: React.FC<QrPassModalProps> = ({
@@ -35,6 +48,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
   onOpenHistory,
   onUpdate,
   onDelete,
+  onSetTambikeExempt,
 }) => {
   const [passCardUrl, setPassCardUrl] = useState<string>('');
   const [qrOnlyUrl, setQrOnlyUrl] = useState<string>('');
@@ -42,12 +56,17 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [roleInput, setRoleInput] = useState<string>(DEFAULT_MEMBER_ROLE);
+  const [exemptInput, setExemptInput] = useState(false);
+  const [exemptReasonInput, setExemptReasonInput] = useState('');
+  const [togglingExempt, setTogglingExempt] = useState(false);
   const [shareFeedback, setShareFeedback] = useState('');
 
   useEffect(() => {
     if (!member) return;
     setNameInput(member.name);
     setRoleInput(normalizeMemberRole(member.role));
+    setExemptInput(Boolean(member.tambikeExempt));
+    setExemptReasonInput(member.tambikeExemptReason ?? '');
     setIsEditing(false);
     setConfirmDelete(false);
     setShareFeedback('');
@@ -114,8 +133,24 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
     onUpdate(member.id, {
       name: nameInput,
       role: roleInput || DEFAULT_MEMBER_ROLE,
+      tambikeExempt: exemptInput,
+      tambikeExemptReason: exemptInput ? exemptReasonInput : '',
     });
     setIsEditing(false);
+  };
+
+  const handleQuickToggleExempt = async (checked: boolean) => {
+    if (!onSetTambikeExempt) return;
+    setTogglingExempt(true);
+    try {
+      await onSetTambikeExempt(
+        member.id,
+        checked,
+        checked ? member.tambikeExemptReason || 'Excused' : undefined
+      );
+    } finally {
+      setTogglingExempt(false);
+    }
   };
 
   return (
@@ -200,6 +235,34 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                     roleInput && <option value={roleInput}>{roleInput}</option>}
                 </select>
               </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={exemptInput}
+                    onChange={(e) => setExemptInput(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-teal-700 cursor-pointer shrink-0"
+                  />
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-900 dark:text-white">
+                      Tambike Exempt
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      Exclude from 2-missed Tambikes streak alerts.
+                    </span>
+                  </div>
+                </label>
+                {exemptInput && (
+                  <input
+                    type="text"
+                    value={exemptReasonInput}
+                    onChange={(e) => setExemptReasonInput(e.target.value)}
+                    placeholder="Optional reason (e.g. Work schedule, Out of town)"
+                    maxLength={160}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                )}
+              </div>
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
@@ -269,6 +332,28 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                   <p className="text-center text-xs text-teal-700 dark:text-teal-400 font-medium">
                     {shareFeedback}
                   </p>
+                )}
+
+                {onSetTambikeExempt && (
+                  <label className="mt-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold text-slate-900 dark:text-white">
+                        Tambike Exempt
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {member.tambikeExempt
+                          ? member.tambikeExemptReason || 'Exempt from missed-Tambike alerts'
+                          : 'Include in missed-Tambike streak alerts'}
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(member.tambikeExempt)}
+                      disabled={togglingExempt}
+                      onChange={(e) => void handleQuickToggleExempt(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-teal-700 cursor-pointer shrink-0 disabled:opacity-50"
+                    />
+                  </label>
                 )}
               </div>
 

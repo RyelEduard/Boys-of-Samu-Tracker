@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bike,
@@ -8,7 +8,6 @@ import {
   Coffee,
   MapPin,
   QrCode,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { formatEventLabel } from '../store/useAttendanceStore';
@@ -28,6 +27,11 @@ interface MemberHistoryModalProps {
   onClose: () => void;
   onOpenQrPass: (member: Member) => void;
   onOpenSessionMap: (session: Session, focusRecord?: AttendanceRecord) => void;
+  onSetTambikeExempt?: (
+    memberId: string,
+    exempt: boolean,
+    reason?: string
+  ) => Promise<void> | void;
 }
 
 function formatDateReadable(isoDate: string): string {
@@ -47,7 +51,14 @@ export const MemberHistoryModal: React.FC<MemberHistoryModalProps> = ({
   onClose,
   onOpenQrPass,
   onOpenSessionMap,
+  onSetTambikeExempt,
 }) => {
+  const [reasonDraft, setReasonDraft] = useState('');
+  const [savingExempt, setSavingExempt] = useState(false);
+
+  useEffect(() => {
+    setReasonDraft(member?.tambikeExemptReason ?? '');
+  }, [member?.id, member?.tambikeExemptReason]);
   const historyData = useMemo(() => {
     if (!member) return null;
 
@@ -227,22 +238,81 @@ export const MemberHistoryModal: React.FC<MemberHistoryModalProps> = ({
             </div>
           )}
 
-          {member.tambikeExempt ? (
-            <div className="rounded-xl p-3 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs text-teal-900 dark:text-teal-200 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>
-                Bypassed / Exempt from Tambike miss alerts
-                {member.tambikeExemptReason ? ` (${member.tambikeExemptReason})` : ''}.
-              </span>
+          {onSetTambikeExempt && (
+            <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(member.tambikeExempt)}
+                  disabled={savingExempt}
+                  onChange={async (e) => {
+                    const checked = e.target.checked;
+                    setSavingExempt(true);
+                    try {
+                      await onSetTambikeExempt(
+                        member.id,
+                        checked,
+                        checked ? reasonDraft || 'Excused' : undefined
+                      );
+                    } finally {
+                      setSavingExempt(false);
+                    }
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-teal-700 cursor-pointer shrink-0 disabled:opacity-50"
+                />
+                <div className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold text-slate-900 dark:text-white">
+                    Tambike Exempt
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {member.tambikeExempt
+                      ? 'Exempted from 2-consecutive missed Tambikes alerts.'
+                      : 'Check to exempt this member from missed-Tambike alerts.'}
+                  </span>
+                </div>
+              </label>
+
+              {member.tambikeExempt && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setSavingExempt(true);
+                    try {
+                      await onSetTambikeExempt(member.id, true, reasonDraft);
+                    } finally {
+                      setSavingExempt(false);
+                    }
+                  }}
+                  className="flex items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={reasonDraft}
+                    onChange={(e) => setReasonDraft(e.target.value)}
+                    placeholder="Optional reason (e.g. Work schedule)"
+                    maxLength={160}
+                    className="flex-1 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingExempt}
+                    className="min-h-[38px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    {savingExempt ? 'Saving...' : 'Save'}
+                  </button>
+                </form>
+              )}
             </div>
-          ) : historyData.missedTambikeStreak >= 2 ? (
+          )}
+
+          {!member.tambikeExempt && historyData.missedTambikeStreak >= 2 && (
             <div className="rounded-xl p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
                 Flagged: missed {historyData.missedTambikeStreak} consecutive Tambikes.
               </span>
             </div>
-          ) : null}
+          )}
 
           {/* Chronological Check-In Timeline */}
           <div className="space-y-2">

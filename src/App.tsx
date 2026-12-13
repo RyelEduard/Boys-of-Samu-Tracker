@@ -687,6 +687,7 @@ function AppWorkspace({
               onLoadSampleGroup={store.loadSampleGroup}
               onOpenGoogleSheets={openGoogleSheets}
               onOpenSessionMap={handleOpenSessionMap}
+              onSetTambikeExempt={store.setMemberTambikeExempt}
             />
           )}
 

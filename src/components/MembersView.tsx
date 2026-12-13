@@ -37,14 +37,32 @@ interface MembersViewProps {
   sessions: Session[];
   records: AttendanceRecord[];
   groupName: string;
-  onAddMember: (input: { name: string; role?: string }) => void;
+  onAddMember: (input: {
+    name: string;
+    role?: string;
+    tambikeExempt?: boolean;
+    tambikeExemptReason?: string;
+  }) => void;
   onBulkAddMembers: (rawText: string) => Promise<number> | number;
-  onUpdateMember: (id: string, patch: { name: string; role: string }) => void;
+  onUpdateMember: (
+    id: string,
+    patch: {
+      name: string;
+      role: string;
+      tambikeExempt?: boolean;
+      tambikeExemptReason?: string;
+    }
+  ) => void;
   onDeleteMember: (id: string) => void;
   onUpdateGroupName: (name: string) => void;
   onLoadSampleGroup: () => void;
   onOpenGoogleSheets: (mode: SheetsModalMode) => void;
   onOpenSessionMap: (session: Session, focusRecord?: AttendanceRecord) => void;
+  onSetTambikeExempt: (
+    memberId: string,
+    exempt: boolean,
+    reason?: string
+  ) => Promise<void> | void;
 }
 
 const MemberQrThumb: React.FC<{ member: Member }> = ({ member }) => {
@@ -90,6 +108,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   onLoadSampleGroup,
   onOpenGoogleSheets,
   onOpenSessionMap,
+  onSetTambikeExempt,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -99,10 +118,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
   const [name, setName] = useState('');
   const [role, setRole] = useState<string>(DEFAULT_MEMBER_ROLE);
+  const [addExempt, setAddExempt] = useState(false);
+  const [addExemptReason, setAddExemptReason] = useState('');
   const [bulkText, setBulkText] = useState('');
 
   const [isZipping, setIsZipping] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [togglingExemptId, setTogglingExemptId] = useState<string | null>(null);
 
   const selectedMember = members.find((m) => m.id === selectedMemberId) ?? null;
   const historyMember = members.find((m) => m.id === historyMemberId) ?? null;
@@ -124,10 +146,33 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onAddMember({ name, role: role || DEFAULT_MEMBER_ROLE });
+    onAddMember({
+      name,
+      role: role || DEFAULT_MEMBER_ROLE,
+      tambikeExempt: addExempt,
+      tambikeExemptReason: addExempt ? addExemptReason : undefined,
+    });
     setName('');
     setRole(DEFAULT_MEMBER_ROLE);
+    setAddExempt(false);
+    setAddExemptReason('');
     setShowAddModal(false);
+  };
+
+  const handleToggleExemptCheckbox = async (
+    member: Member,
+    checked: boolean
+  ) => {
+    setTogglingExemptId(member.id);
+    try {
+      await onSetTambikeExempt(
+        member.id,
+        checked,
+        checked ? member.tambikeExemptReason || 'Excused' : undefined
+      );
+    } finally {
+      setTogglingExemptId(null);
+    }
   };
 
   const handleBulkSubmit = async (e: React.FormEvent) => {
@@ -343,6 +388,32 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       <History className="w-4 h-4" />
                     </button>
                   </div>
+
+                  <label className="mt-2.5 inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(member.tambikeExempt)}
+                      disabled={togglingExemptId === member.id}
+                      onChange={(e) =>
+                        void handleToggleExemptCheckbox(member, e.target.checked)
+                      }
+                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-teal-700 cursor-pointer disabled:opacity-50"
+                    />
+                    <span
+                      className={
+                        member.tambikeExempt
+                          ? 'text-teal-700 dark:text-teal-400 font-semibold'
+                          : ''
+                      }
+                    >
+                      Tambike Exempt
+                    </span>
+                    {member.tambikeExempt && member.tambikeExemptReason && (
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+                        ({member.tambikeExemptReason})
+                      </span>
+                    )}
+                  </label>
                 </div>
               </div>
 
@@ -432,6 +503,37 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   Defaults to Official Member. Aspirants auto-promote after 2 Tambikes.
                 </p>
               </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={addExempt}
+                    onChange={(e) => setAddExempt(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-teal-700 cursor-pointer shrink-0"
+                  />
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-900 dark:text-white">
+                      Tambike Exempt
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      Exclude this member from 2-missed Tambikes streak alerts.
+                    </span>
+                  </div>
+                </label>
+
+                {addExempt && (
+                  <input
+                    type="text"
+                    value={addExemptReason}
+                    onChange={(e) => setAddExemptReason(e.target.value)}
+                    placeholder="Optional reason (e.g. Work schedule, Out of town)"
+                    maxLength={160}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                )}
+              </div>
+
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
@@ -525,6 +627,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
         }}
         onUpdate={onUpdateMember}
         onDelete={onDeleteMember}
+        onSetTambikeExempt={onSetTambikeExempt}
       />
 
       {/* Member Attendance History Modal */}
@@ -535,6 +638,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
         onClose={() => setHistoryMemberId(null)}
         onOpenQrPass={(m) => setSelectedMemberId(m.id)}
         onOpenSessionMap={onOpenSessionMap}
+        onSetTambikeExempt={onSetTambikeExempt}
       />
     </div>
   );

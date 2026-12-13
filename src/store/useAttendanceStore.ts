@@ -1198,24 +1198,43 @@ export function useAttendanceStore() {
   }, [flushPendingScans, isOnline, user, userPendingScans.length]);
 
   const addMember = useCallback(
-    async (input: { name: string; role?: string; code?: string }) => {
+    async (input: {
+      name: string;
+      role?: string;
+      code?: string;
+      tambikeExempt?: boolean;
+      tambikeExemptReason?: string;
+    }) => {
       const cleanName = input.name.trim().slice(0, 120);
       if (!cleanName || !user) return null;
 
       const id = generateId();
       const cleanCode = (input.code?.trim() || id).slice(0, 40);
       const cleanRole = normalizeMemberRole(input.role).slice(0, 80);
+      const isExempt = Boolean(input.tambikeExempt);
+      const cleanExemptReason = isExempt
+        ? (input.tambikeExemptReason?.trim() || 'Excused').slice(0, 160)
+        : '';
+
+      const docPayload: Record<string, unknown> = {
+        id,
+        code: cleanCode,
+        name: cleanName,
+        role: cleanRole,
+        createdByUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      if (isExempt) {
+        docPayload.tambikeExempt = true;
+        docPayload.tambikeExemptReason = cleanExemptReason;
+        docPayload.tambikeExemptedByUid = user.uid;
+        docPayload.tambikeExemptedAt = serverTimestamp();
+      }
 
       try {
-        await setDoc(doc(db, 'members', id), {
-          id,
-          code: cleanCode,
-          name: cleanName,
-          role: cleanRole,
-          createdByUid: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await setDoc(doc(db, 'members', id), docPayload);
         return {
           id,
           code: cleanCode,
@@ -1223,6 +1242,13 @@ export function useAttendanceStore() {
           role: cleanRole,
           createdByUid: user.uid,
           createdAt: new Date().toISOString(),
+          ...(isExempt
+            ? {
+                tambikeExempt: true,
+                tambikeExemptReason: cleanExemptReason,
+                tambikeExemptedByUid: user.uid,
+              }
+            : {}),
         } satisfies Member;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `members/${id}`);
@@ -1279,7 +1305,15 @@ export function useAttendanceStore() {
   );
 
   const updateMember = useCallback(
-    async (id: string, patch: Partial<Pick<Member, 'name' | 'role' | 'code'>>) => {
+    async (
+      id: string,
+      patch: Partial<
+        Pick<
+          Member,
+          'name' | 'role' | 'code' | 'tambikeExempt' | 'tambikeExemptReason'
+        >
+      >
+    ) => {
       const existing = rawMembers.find((m) => m.id === id);
       if (!existing) return;
       const nextName =
@@ -1295,18 +1329,48 @@ export function useAttendanceStore() {
           ? (patch.code.trim() || existing.code).slice(0, 40)
           : existing.code;
 
+      const updatePayload: Record<string, unknown> = {
+        name: nextName,
+        role: nextRole,
+        code: nextCode,
+        updatedAt: serverTimestamp(),
+      };
+
+      const exemptFieldProvided =
+        patch.tambikeExempt !== undefined ||
+        patch.tambikeExemptReason !== undefined;
+      if (exemptFieldProvided && user) {
+        const nextExempt =
+          patch.tambikeExempt !== undefined
+            ? Boolean(patch.tambikeExempt)
+            : Boolean(existing.tambikeExempt);
+        const nextReason = nextExempt
+          ? (
+              patch.tambikeExemptReason ??
+              existing.tambikeExemptReason ??
+              ''
+            )
+              .trim()
+              .slice(0, 160) || 'Excused'
+          : '';
+        const prevExempt = Boolean(existing.tambikeExempt);
+        const prevReason = (existing.tambikeExemptReason ?? '').trim();
+
+        if (nextExempt !== prevExempt || nextReason !== prevReason) {
+          updatePayload.tambikeExempt = nextExempt;
+          updatePayload.tambikeExemptReason = nextReason;
+          updatePayload.tambikeExemptedByUid = user.uid;
+          updatePayload.tambikeExemptedAt = serverTimestamp();
+        }
+      }
+
       try {
-        await updateDoc(doc(db, 'members', id), {
-          name: nextName,
-          role: nextRole,
-          code: nextCode,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, 'members', id), updatePayload);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `members/${id}`);
       }
     },
-    [rawMembers]
+    [rawMembers, user]
   );
 
   const setMemberTambikeExempt = useCallback(

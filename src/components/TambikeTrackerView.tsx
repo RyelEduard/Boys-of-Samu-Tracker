@@ -13,7 +13,6 @@ import {
   Medal,
   Search,
   ShieldCheck,
-  ShieldOff,
   Trophy,
 } from 'lucide-react';
 import { todayIsoDate } from '../store/useAttendanceStore';
@@ -392,21 +391,31 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
     });
   }, [exemptList, flaggedList, leaderboard, search, summaries, viewFilter]);
 
+  const handleToggleExemptCheckbox = async (
+    member: Member,
+    checked: boolean
+  ) => {
+    setSavingId(member.id);
+    try {
+      await onSetTambikeExempt(
+        member.id,
+        checked,
+        checked ? member.tambikeExemptReason || 'Excused' : undefined
+      );
+      if (!checked && editingExemptId === member.id) {
+        setEditingExemptId(null);
+      }
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const handleConfirmExempt = async (memberId: string) => {
     setSavingId(memberId);
     try {
       await onSetTambikeExempt(memberId, true, exemptReasonInput);
       setEditingExemptId(null);
       setExemptReasonInput('');
-    } finally {
-      setSavingId(null);
-    }
-  };
-
-  const handleRemoveExempt = async (memberId: string) => {
-    setSavingId(memberId);
-    try {
-      await onSetTambikeExempt(memberId, false);
     } finally {
       setSavingId(null);
     }
@@ -869,33 +878,37 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
                         </p>
                       </div>
 
-                      {item.isExempt ? (
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleRemoveExempt(member.id)}
-                          className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <ShieldOff className="w-3.5 h-3.5" />
-                          <span>{isSaving ? 'Saving...' : 'Remove Bypass'}</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingExemptId(isEditing ? null : member.id);
-                            setExemptReasonInput(member.tambikeExemptReason || '');
-                          }}
-                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                            item.currentMissedStreak >= 2
-                              ? 'bg-teal-700 hover:bg-teal-800 text-white'
-                              : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                          }`}
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Bypass / Exempt</span>
-                        </button>
-                      )}
+                      <div className="flex items-center gap-2">
+                        <label className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={item.isExempt}
+                            disabled={isSaving}
+                            onChange={(e) =>
+                              void handleToggleExemptCheckbox(
+                                member,
+                                e.target.checked
+                              )
+                            }
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-teal-700 cursor-pointer disabled:opacity-50"
+                          />
+                          <span>{isSaving ? 'Saving...' : 'Exempt'}</span>
+                        </label>
+                        {item.isExempt && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingExemptId(isEditing ? null : member.id);
+                              setExemptReasonInput(
+                                member.tambikeExemptReason || ''
+                              );
+                            }}
+                            className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
+                          >
+                            {isEditing ? 'Close' : 'Reason'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -923,7 +936,7 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
                           onClick={() => handleConfirmExempt(member.id)}
                           className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                         >
-                          {isSaving ? 'Saving...' : 'Confirm Bypass'}
+                          {isSaving ? 'Saving...' : 'Save Reason'}
                         </button>
                       </div>
                     </div>
