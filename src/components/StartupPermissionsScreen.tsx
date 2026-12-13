@@ -15,6 +15,7 @@ import {
   getAllPermissionStatuses,
   isNativeCapacitorApp,
   openNativeAppSettings,
+  openNativeStorageSettings,
   type PermissionKey,
   type PermissionStateValue,
   type PermissionStatuses,
@@ -53,7 +54,7 @@ const PERMISSION_ITEMS: Array<{
     key: 'storage',
     title: 'Downloads & Storage',
     description:
-      'Save QR pass PNG/ZIPs, attendance CSVs, backups, and app updates into your Downloads folder.',
+      'Save QR passes, CSVs, backups, and updates into Downloads/BoysOfSamu. (Android 13+ lists this as Photos & videos or All files access.)',
     requiredLabel: 'Files & Updates',
     icon: FolderDown,
   },
@@ -219,6 +220,15 @@ export const StartupPermissionsScreen: React.FC<StartupPermissionsScreenProps> =
                       className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
                     >
                       {requestingKey === item.key ? 'Asking...' : 'Allow'}
+                    </button>
+                  )}
+                  {isNative && item.key === 'storage' && (
+                    <button
+                      type="button"
+                      onClick={() => openNativeStorageSettings()}
+                      className="min-h-[30px] px-2 rounded-lg text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                    >
+                      All Files Access
                     </button>
                   )}
                 </div>

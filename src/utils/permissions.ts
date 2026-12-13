@@ -166,6 +166,17 @@ export function openNativeAppSettings(): boolean {
   return false;
 }
 
+export function openNativeStorageSettings(): boolean {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.BoysOfSamuNative?.openStorageSettings === 'function'
+  ) {
+    window.BoysOfSamuNative.openStorageSettings();
+    return true;
+  }
+  return openNativeAppSettings();
+}
+
 export async function requestCameraPermission(): Promise<PermissionStateValue> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     return 'unsupported';
@@ -248,19 +259,19 @@ export async function requestNotificationsPermission(): Promise<PermissionStateV
 export async function requestSinglePermission(
   key: PermissionKey
 ): Promise<PermissionStateValue> {
+  const triggered = triggerNativePermissionRequests();
+  if (triggered) {
+    await new Promise((resolve) => window.setTimeout(resolve, 450));
+  }
   if (key === 'camera') {
-    triggerNativePermissionRequests();
     return requestCameraPermission();
   }
   if (key === 'location') {
-    triggerNativePermissionRequests();
     return requestLocationPermission();
   }
   if (key === 'storage') {
-    triggerNativePermissionRequests();
     return requestStoragePermission();
   }
-  triggerNativePermissionRequests();
   return requestNotificationsPermission();
 }
 

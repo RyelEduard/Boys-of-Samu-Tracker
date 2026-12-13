@@ -4,6 +4,7 @@ declare global {
       requestAllPermissions?: () => void;
       getPermissionStatus?: () => string;
       openAppSettings?: () => void;
+      openStorageSettings?: () => void;
       saveBase64File?: (base64Data: string, mimeType: string, filename: string) => boolean;
     };
   }
