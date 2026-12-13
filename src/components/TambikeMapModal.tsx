@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdvancedMarker,
   APILoadingStatus,
+  APIProvider,
   Map as GoogleMap,
   Pin,
   useApiLoadingStatus,
@@ -29,8 +30,8 @@ interface InteractiveGoogleMapProps {
   allPoints: MapPinPoint[];
   fitAllOnMount: boolean;
   resolvedAddress: string;
-  onAddressResolved: (addr: string) => void;
   onSelectPoint: (pt: MapPinPoint) => void;
+  onMapUnavailable: () => void;
 }
 
 const MapBoundsController: React.FC<{
@@ -78,57 +79,31 @@ const InteractiveGoogleMap: React.FC<InteractiveGoogleMapProps> = ({
   allPoints,
   fitAllOnMount,
   resolvedAddress,
-  onAddressResolved,
   onSelectPoint,
+  onMapUnavailable,
 }) => {
   const apiStatus = useApiLoadingStatus();
-  const lastGeocodedKeyRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (selectedPoint.locationName && selectedPoint.locationName.trim()) {
-      onAddressResolved(selectedPoint.locationName.trim());
-      return;
-    }
-
-    if (apiStatus !== APILoadingStatus.LOADED) {
-      return;
-    }
-
-    const coordKey = `${selectedPoint.latitude.toFixed(4)},${selectedPoint.longitude.toFixed(4)}`;
-    if (lastGeocodedKeyRef.current === coordKey) return;
-    lastGeocodedKeyRef.current = coordKey;
-
-    let cancelled = false;
-    reverseGeocodeCoordinates(selectedPoint.latitude, selectedPoint.longitude).then(
-      (label) => {
-        if (!cancelled && label) {
-          onAddressResolved(label);
-        }
-      }
-    );
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    apiStatus,
-    onAddressResolved,
-    selectedPoint.latitude,
-    selectedPoint.locationName,
-    selectedPoint.longitude,
-  ]);
 
   const mapUnavailable =
     apiStatus === APILoadingStatus.FAILED ||
     apiStatus === APILoadingStatus.AUTH_FAILURE ||
     (typeof navigator !== 'undefined' && !navigator.onLine);
 
+  useEffect(() => {
+    if (
+      apiStatus === APILoadingStatus.FAILED ||
+      apiStatus === APILoadingStatus.AUTH_FAILURE
+    ) {
+      onMapUnavailable();
+    }
+  }, [apiStatus, onMapUnavailable]);
+
   if (mapUnavailable) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
         <Navigation className="w-6 h-6 text-slate-400" />
         <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-          Interactive map unavailable right now
+          GPS coordinates recorded
         </p>
         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
           {formatCoordinates(selectedPoint.latitude, selectedPoint.longitude)}
@@ -185,7 +160,7 @@ interface TambikeMapModalProps {
   subheading?: string;
   primaryPoint: MapPinPoint | null;
   extraPoints?: MapPinPoint[];
-  hasMapsApiKey: boolean;
+  mapsApiKey?: string;
   onClose: () => void;
 }
 
@@ -195,11 +170,13 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
   subheading,
   primaryPoint,
   extraPoints = [],
-  hasMapsApiKey,
+  mapsApiKey = '',
   onClose,
 }) => {
   const [selectedPoint, setSelectedPoint] = useState<MapPinPoint | null>(primaryPoint);
   const [resolvedAddress, setResolvedAddress] = useState<string>('');
+  const [mapsUnavailable, setMapsUnavailable] = useState(false);
+  const lastGeocodedKeyRef = useRef<string | null>(null);
 
   const allPoints = useMemo(() => {
     if (!primaryPoint) return [];
@@ -216,7 +193,48 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
   useEffect(() => {
     setSelectedPoint(primaryPoint);
     setResolvedAddress(primaryPoint?.locationName?.trim() || '');
+    lastGeocodedKeyRef.current = null;
   }, [primaryPoint]);
+
+  useEffect(() => {
+    const disableMaps = () => setMapsUnavailable(true);
+    window.addEventListener('gmp-auth-error', disableMaps);
+    window.addEventListener('gmp-quota-exceeded', disableMaps);
+    return () => {
+      window.removeEventListener('gmp-auth-error', disableMaps);
+      window.removeEventListener('gmp-quota-exceeded', disableMaps);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || !selectedPoint) return;
+
+    if (selectedPoint.locationName && selectedPoint.locationName.trim()) {
+      setResolvedAddress(selectedPoint.locationName.trim());
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
+
+    const coordKey = `${selectedPoint.latitude.toFixed(4)},${selectedPoint.longitude.toFixed(4)}`;
+    if (lastGeocodedKeyRef.current === coordKey) return;
+    lastGeocodedKeyRef.current = coordKey;
+
+    let cancelled = false;
+    reverseGeocodeCoordinates(selectedPoint.latitude, selectedPoint.longitude).then(
+      (label) => {
+        if (!cancelled && label) {
+          setResolvedAddress(label);
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedPoint]);
 
   if (!isOpen || !primaryPoint || !selectedPoint) return null;
 
@@ -290,25 +308,27 @@ export const TambikeMapModal: React.FC<TambikeMapModalProps> = ({
           </div>
 
           <div className="w-full h-64 sm:h-72 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950">
-            {!hasMapsApiKey ? (
+            {!mapsApiKey || mapsUnavailable ? (
               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
-                <Navigation className="w-6 h-6 text-slate-400" />
+                <Navigation className="w-6 h-6 text-teal-600 dark:text-teal-400" />
                 <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                  GPS coordinates recorded
+                  {resolvedAddress || 'GPS coordinates recorded'}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   {coordText}
                 </p>
               </div>
             ) : (
-              <InteractiveGoogleMap
-                selectedPoint={selectedPoint}
-                allPoints={allPoints}
-                fitAllOnMount={allPoints.length > 1}
-                resolvedAddress={resolvedAddress}
-                onAddressResolved={setResolvedAddress}
-                onSelectPoint={handleSelectPoint}
-              />
+              <APIProvider apiKey={mapsApiKey} libraries={['marker']}>
+                <InteractiveGoogleMap
+                  selectedPoint={selectedPoint}
+                  allPoints={allPoints}
+                  fitAllOnMount={allPoints.length > 1}
+                  resolvedAddress={resolvedAddress}
+                  onSelectPoint={handleSelectPoint}
+                  onMapUnavailable={() => setMapsUnavailable(true)}
+                />
+              </APIProvider>
             )}
           </div>
 

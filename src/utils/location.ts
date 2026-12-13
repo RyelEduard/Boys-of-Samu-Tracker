@@ -94,60 +94,48 @@ export function getCurrentDeviceLocation(
   });
 }
 
-function buildPlaceLabel(results: google.maps.GeocoderResult[]): string {
-  if (!results || results.length === 0) return '';
-
-  const primary = results[0];
-  const components = primary.address_components ?? [];
-
-  const pick = (types: string[]) =>
-    components.find((c) => types.some((t) => c.types.includes(t)))?.long_name;
-
-  const poi = pick(['point_of_interest', 'establishment', 'premise']);
-  const route = pick(['route']);
-  const neighborhood = pick([
-    'neighborhood',
-    'sublocality_level_2',
-    'sublocality_level_1',
-    'sublocality',
-  ]);
-  const locality = pick([
-    'locality',
-    'administrative_area_level_3',
-    'administrative_area_level_2',
-  ]);
-  const region = pick(['administrative_area_level_1']);
-
-  const parts: string[] = [];
-  if (poi) parts.push(poi);
-  else if (route) parts.push(route);
-
-  if (neighborhood && !parts.includes(neighborhood)) {
-    parts.push(neighborhood);
-  }
-  if (locality && !parts.includes(locality)) {
-    parts.push(locality);
-  }
-  if (parts.length < 2 && region && !parts.includes(region)) {
-    parts.push(region);
-  }
-
-  const label = parts.join(', ').trim() || primary.formatted_address || '';
-  return label.slice(0, 200);
+interface BigDataCloudReverseGeocodeResponse {
+  locality?: string;
+  city?: string;
+  principalSubdivision?: string;
+  countryName?: string;
+  localityInfo?: {
+    administrative?: Array<{
+      name?: string;
+      order?: number;
+      adminLevel?: number;
+    }>;
+  };
 }
 
-function dispatchQuotaIfNeeded(err: unknown): void {
-  const msg =
-    err instanceof Error
-      ? err.message
-      : err && typeof err === 'object' && 'code' in err
-        ? String((err as { code?: unknown }).code ?? '')
-        : String(err ?? '');
-  if (/OVER_QUERY_LIMIT|RESOURCE_EXHAUSTED|429/i.test(msg)) {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+function buildBigDataCloudPlaceLabel(data: BigDataCloudReverseGeocodeResponse): string {
+  const parts: string[] = [];
+  const pushUnique = (val?: string) => {
+    const clean = (val ?? '').trim();
+    if (!clean) return;
+    if (parts.some((p) => p.toLowerCase() === clean.toLowerCase())) return;
+    parts.push(clean);
+  };
+
+  pushUnique(data.locality);
+  pushUnique(data.city);
+
+  if (parts.length < 2) {
+    const adminItems = (data.localityInfo?.administrative ?? [])
+      .filter((a) => typeof a?.name === 'string' && a.name.trim().length > 0)
+      .sort((a, b) => (b.adminLevel ?? 0) - (a.adminLevel ?? 0));
+    for (const item of adminItems) {
+      if ((item.adminLevel ?? 0) <= 2) continue;
+      pushUnique(item.name);
+      if (parts.length >= 2) break;
     }
   }
+
+  if (parts.length < 2) {
+    pushUnique(data.principalSubdivision);
+  }
+
+  return parts.join(', ').trim().slice(0, 200);
 }
 
 export async function reverseGeocodeCoordinates(
@@ -168,33 +156,38 @@ export async function reverseGeocodeCoordinates(
     return null;
   }
 
-  if (
-    typeof google === 'undefined' ||
-    !google.maps ||
-    typeof google.maps.importLibrary !== 'function'
-  ) {
-    return null;
-  }
-
   const task = (async (): Promise<string | null> => {
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId =
+      typeof window !== 'undefined' && controller
+        ? window.setTimeout(() => controller.abort(), 2800)
+        : null;
+
     try {
-      const { Geocoder } = (await google.maps.importLibrary(
-        'geocoding'
-      )) as google.maps.GeocodingLibrary;
-      const geocoder = new Geocoder();
-      const response = await geocoder.geocode({
-        location: { lat: latitude, lng: longitude },
-        fulfillOnZeroResults: true,
+      const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        latitude.toFixed(6)
+      )}&longitude=${encodeURIComponent(longitude.toFixed(6))}&localityLanguage=en`;
+
+      const res = await fetch(url, {
+        method: 'GET',
+        signal: controller?.signal,
       });
 
-      const resolved = buildPlaceLabel(response.results ?? []);
+      if (!res.ok) {
+        return null;
+      }
+
+      const data = (await res.json()) as BigDataCloudReverseGeocodeResponse;
+      const resolved = buildBigDataCloudPlaceLabel(data);
       geocodeCache.set(key, resolved || null);
       return resolved || null;
-    } catch (err) {
-      dispatchQuotaIfNeeded(err);
-      geocodeCache.set(key, null);
+    } catch {
       return null;
     } finally {
+      if (timeoutId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timeoutId);
+      }
       geocodeInFlight.delete(key);
     }
   })();

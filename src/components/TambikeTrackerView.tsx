@@ -1,14 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Coffee,
   FileSpreadsheet,
+  Flame,
   MapPin,
+  Medal,
   Search,
   ShieldCheck,
   ShieldOff,
+  Trophy,
 } from 'lucide-react';
 import { todayIsoDate } from '../store/useAttendanceStore';
 import type { AttendanceRecord, Member, Session } from '../types/attendance';
@@ -42,6 +48,9 @@ export interface MemberTambikeSummary {
   member: Member;
   currentMissedStreak: number;
   missedStreakDates: string[];
+  currentAttendedStreak: number;
+  monthlyAttendedStreak: number;
+  monthlyRatePct: number;
   monthlyAttended: number;
   monthlyTotal: number;
   totalAttendedAllTime: number;
@@ -124,6 +133,16 @@ export function computeTambikeSummaries(
       missedStreakDates.unshift(sess.date);
     }
 
+    let currentAttendedStreak = 0;
+    for (let i = countedTambikes.length - 1; i >= 0; i--) {
+      const sess = countedTambikes[i];
+      const attended = attendedBySession.get(sess.id)?.has(member.id) ?? false;
+      if (!attended) {
+        break;
+      }
+      currentAttendedStreak++;
+    }
+
     let lastAttendedDate: string | null = null;
     let totalAttendedAllTime = 0;
     for (const sess of countedTambikes) {
@@ -134,11 +153,24 @@ export function computeTambikeSummaries(
     }
 
     let monthlyAttended = 0;
+    let monthlyAttendedStreak = 0;
+    let runningMonthlyStreak = 0;
     for (const sess of monthSessions) {
       if (attendedBySession.get(sess.id)?.has(member.id)) {
         monthlyAttended++;
+        runningMonthlyStreak++;
+        if (runningMonthlyStreak > monthlyAttendedStreak) {
+          monthlyAttendedStreak = runningMonthlyStreak;
+        }
+      } else {
+        runningMonthlyStreak = 0;
       }
     }
+
+    const monthlyRatePct =
+      monthSessions.length > 0
+        ? Math.round((monthlyAttended / monthSessions.length) * 100)
+        : 0;
 
     const isExempt = Boolean(member.tambikeExempt);
     const isFlagged = currentMissedStreak >= 2 && !isExempt;
@@ -147,6 +179,9 @@ export function computeTambikeSummaries(
       member,
       currentMissedStreak,
       missedStreakDates,
+      currentAttendedStreak,
+      monthlyAttendedStreak,
+      monthlyRatePct,
       monthlyAttended,
       monthlyTotal: monthSessions.length,
       totalAttendedAllTime,
@@ -156,6 +191,66 @@ export function computeTambikeSummaries(
     };
   });
 }
+
+interface StreakBadgeMeta {
+  label: string;
+  tone: 'gold' | 'amber' | 'teal';
+  kind: 'award' | 'flame';
+}
+
+function getStreakBadgeMeta(item: MemberTambikeSummary): StreakBadgeMeta | null {
+  if (item.monthlyTotal >= 2 && item.monthlyAttended === item.monthlyTotal) {
+    return {
+      label: `Perfect ${item.monthlyAttended}/${item.monthlyTotal}`,
+      tone: 'gold',
+      kind: 'award',
+    };
+  }
+  const bestStreak = Math.max(
+    item.monthlyAttendedStreak,
+    item.currentAttendedStreak
+  );
+  if (bestStreak >= 3) {
+    return {
+      label: `${bestStreak}x Streak`,
+      tone: 'amber',
+      kind: 'flame',
+    };
+  }
+  if (bestStreak >= 2) {
+    return {
+      label: `${bestStreak}x Streak`,
+      tone: 'teal',
+      kind: 'flame',
+    };
+  }
+  return null;
+}
+
+const StreakBadge: React.FC<{ item: MemberTambikeSummary }> = ({ item }) => {
+  const badge = getStreakBadgeMeta(item);
+  if (!badge) return null;
+
+  const toneClasses =
+    badge.tone === 'gold'
+      ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
+      : badge.tone === 'amber'
+        ? 'bg-orange-50 dark:bg-orange-950/60 border-orange-200 dark:border-orange-800 text-orange-800 dark:text-orange-300'
+        : 'bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300';
+
+  return (
+    <span
+      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${toneClasses}`}
+    >
+      {badge.kind === 'award' ? (
+        <Award className="w-3 h-3 shrink-0" />
+      ) : (
+        <Flame className="w-3 h-3 shrink-0" />
+      )}
+      <span>{badge.label}</span>
+    </span>
+  );
+};
 
 export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
   members,
@@ -168,9 +263,10 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
 }) => {
   const currentMonth = todayIsoDate().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
-  const [viewFilter, setViewFilter] = useState<'flagged' | 'exempt' | 'all'>(
+  const [viewFilter, setViewFilter] = useState<'flagged' | 'top' | 'exempt' | 'all'>(
     'flagged'
   );
+  const [showAllLeaderboard, setShowAllLeaderboard] = useState(false);
   const [search, setSearch] = useState('');
   const [editingExemptId, setEditingExemptId] = useState<string | null>(null);
   const [exemptReasonInput, setExemptReasonInput] = useState('');
@@ -234,13 +330,39 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
     );
   }, [countedTambikes, records]);
 
+  const leaderboard = useMemo(() => {
+    return summaries
+      .filter((s) => s.monthlyAttended > 0)
+      .sort((a, b) => {
+        if (b.monthlyAttended !== a.monthlyAttended) {
+          return b.monthlyAttended - a.monthlyAttended;
+        }
+        if (b.monthlyAttendedStreak !== a.monthlyAttendedStreak) {
+          return b.monthlyAttendedStreak - a.monthlyAttendedStreak;
+        }
+        if (b.currentAttendedStreak !== a.currentAttendedStreak) {
+          return b.currentAttendedStreak - a.currentAttendedStreak;
+        }
+        if (b.totalAttendedAllTime !== a.totalAttendedAllTime) {
+          return b.totalAttendedAllTime - a.totalAttendedAllTime;
+        }
+        const rankDiff = getRoleRank(a.member.role) - getRoleRank(b.member.role);
+        if (rankDiff !== 0) return rankDiff;
+        return a.member.name.localeCompare(b.member.name, undefined, {
+          sensitivity: 'base',
+        });
+      });
+  }, [summaries]);
+
   const filteredSummaries = useMemo(() => {
     const base =
       viewFilter === 'flagged'
         ? flaggedList
-        : viewFilter === 'exempt'
-          ? exemptList
-          : summaries;
+        : viewFilter === 'top'
+          ? leaderboard
+          : viewFilter === 'exempt'
+            ? exemptList
+            : summaries;
 
     const q = search.trim().toLowerCase();
     const searched = q
@@ -250,6 +372,10 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
             item.member.role.toLowerCase().includes(q)
         )
       : base;
+
+    if (viewFilter === 'top') {
+      return searched;
+    }
 
     return [...searched].sort((a, b) => {
       if (b.currentMissedStreak !== a.currentMissedStreak) {
@@ -264,7 +390,7 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
         sensitivity: 'base',
       });
     });
-  }, [exemptList, flaggedList, search, summaries, viewFilter]);
+  }, [exemptList, flaggedList, leaderboard, search, summaries, viewFilter]);
 
   const handleConfirmExempt = async (memberId: string) => {
     setSavingId(memberId);
@@ -434,6 +560,161 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
         )}
       </div>
 
+      {/* Monthly Tambike Leaderboard & Streak Highlights */}
+      {monthSessions.length > 0 && leaderboard.length > 0 && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Trophy className="w-4.5 h-4.5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Top Participating Riders · {formatMonthLabel(selectedMonth)}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Ranked by Tambikes attended and consecutive streak ({leaderboard.length} active rider
+                  {leaderboard.length === 1 ? '' : 's'})
+                </p>
+              </div>
+            </div>
+
+            {leaderboard.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllLeaderboard((v) => !v)}
+                className="min-h-[36px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+              >
+                {showAllLeaderboard ? (
+                  <>
+                    <ChevronUp className="w-3.5 h-3.5" />
+                    <span>Show Top 5</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                    <span>View All ({leaderboard.length})</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* Top 3 Podium Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {leaderboard.slice(0, 3).map((item, idx) => {
+              const rank = idx + 1;
+              const podiumStyle =
+                rank === 1
+                  ? 'border-amber-300 dark:border-amber-700/80 bg-amber-50/50 dark:bg-amber-950/20'
+                  : rank === 2
+                    ? 'border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60'
+                    : 'border-orange-200 dark:border-orange-900/70 bg-orange-50/40 dark:bg-orange-950/20';
+              const rankBadgeStyle =
+                rank === 1
+                  ? 'bg-amber-500 text-white'
+                  : rank === 2
+                    ? 'bg-slate-600 text-white'
+                    : 'bg-orange-600 text-white';
+
+              return (
+                <div
+                  key={item.member.id}
+                  className={`rounded-xl border p-3.5 space-y-2.5 ${podiumStyle}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-lg text-xs font-bold font-mono inline-flex items-center justify-center shrink-0 ${rankBadgeStyle}`}
+                      >
+                        {rank}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {item.member.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {item.member.role}
+                        </p>
+                      </div>
+                    </div>
+                    <Medal
+                      className={`w-4 h-4 shrink-0 ${
+                        rank === 1
+                          ? 'text-amber-500'
+                          : rank === 2
+                            ? 'text-slate-400'
+                            : 'text-orange-500'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <StreakBadge item={item} />
+                    <span className="text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white ml-auto">
+                      {item.monthlyAttended}/{item.monthlyTotal} ({item.monthlyRatePct}%)
+                    </span>
+                  </div>
+
+                  <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-teal-600 dark:bg-teal-400 transition-all"
+                      style={{ width: `${Math.min(100, item.monthlyRatePct)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Remaining Ranked Riders (#4+) */}
+          {leaderboard.length > 3 && (
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-100 dark:border-slate-800 rounded-xl overflow-hidden">
+              {(showAllLeaderboard ? leaderboard.slice(3) : leaderboard.slice(3, 5)).map(
+                (item, offset) => {
+                  const rank = offset + 4;
+                  return (
+                    <li
+                      key={item.member.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-slate-50/40 dark:bg-slate-950/30"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-6 text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                          #{rank}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {item.member.name}
+                            </p>
+                            <StreakBadge item={item} />
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {item.member.role}
+                            {item.currentAttendedStreak > 0
+                              ? ` · Current streak: ${item.currentAttendedStreak}`
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                          {item.monthlyAttended}/{item.monthlyTotal}
+                        </p>
+                        <p className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {item.monthlyRatePct}%
+                        </p>
+                      </div>
+                    </li>
+                  );
+                }
+              )}
+            </ul>
+          )}
+        </section>
+      )}
+
       {/* Filter Tabs & Member List */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -441,6 +722,7 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
             {(
               [
                 { id: 'flagged', label: `Missed 2+ (${flaggedList.length})` },
+                { id: 'top', label: `Top Riders (${leaderboard.length})` },
                 { id: 'exempt', label: `Bypassed (${exemptList.length})` },
                 { id: 'all', label: `All Members (${summaries.length})` },
               ] as const
@@ -490,9 +772,11 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
             <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
               {viewFilter === 'flagged'
                 ? 'No members have missed 2 consecutive Tambikes in a row.'
-                : viewFilter === 'exempt'
-                  ? 'No members are currently bypassed or exempted.'
-                  : 'No members match your search.'}
+                : viewFilter === 'top'
+                  ? 'No riders have attended a Tambike in this period yet.'
+                  : viewFilter === 'exempt'
+                    ? 'No members are currently bypassed or exempted.'
+                    : 'No members match your search.'}
             </p>
             {viewFilter !== 'all' && (
               <button
@@ -542,6 +826,7 @@ export const TambikeTrackerView: React.FC<TambikeTrackerViewProps> = ({
                             <span>Active</span>
                           </span>
                         )}
+                        <StreakBadge item={item} />
                       </div>
 
                       <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">

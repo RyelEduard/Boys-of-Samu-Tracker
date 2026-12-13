@@ -934,7 +934,7 @@ export function useAttendanceStore() {
         if (typeof navigator === 'undefined' || navigator.onLine) {
           const geocoded = await Promise.race([
             reverseGeocodeCoordinates(baseSnapshot.latitude, baseSnapshot.longitude),
-            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1600)),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2200)),
           ]);
           if (geocoded) {
             placeName = geocoded;

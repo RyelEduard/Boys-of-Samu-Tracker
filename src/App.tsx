@@ -4,9 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { APIProvider, useApiIsLoaded } from '@vis.gl/react-google-maps';
 import {
-  AlertTriangle,
   ClipboardList,
   Coffee,
   FileSpreadsheet,
@@ -16,7 +14,6 @@ import {
   Sun,
   Users,
   WifiOff,
-  X,
 } from 'lucide-react';
 import { AdminAuthScreen } from './components/AdminAuthScreen';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
@@ -69,28 +66,6 @@ const BOS_LOGO_URL = '/assets/aistudio/received_2287619761786372_cf68ca57.jpeg';
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
 
-function MapsGeocodingSync({
-  status,
-  hasCoords,
-  hasName,
-  onSyncName,
-}: {
-  status: string;
-  hasCoords: boolean;
-  hasName: boolean;
-  onSyncName: () => void;
-}) {
-  const isLoaded = useApiIsLoaded();
-
-  useEffect(() => {
-    if (isLoaded && status === 'ready' && hasCoords && !hasName) {
-      onSyncName();
-    }
-  }, [hasCoords, hasName, isLoaded, onSyncName, status]);
-
-  return null;
-}
-
 function AppWorkspace({
   onOpenPermissionsSetup,
 }: {
@@ -115,8 +90,6 @@ function AppWorkspace({
     monthLabel: string;
     summaries: MemberTambikeSummary[];
   } | null>(null);
-  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
-  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
   const [mapModalState, setMapModalState] = useState<{
     isOpen: boolean;
     heading: string;
@@ -136,15 +109,6 @@ function AppWorkspace({
       setFullViewOverride(false);
     }
   }, [store.isOnline]);
-
-  useEffect(() => {
-    const handleQuota = () => {
-      setGmpQuotaExceeded(true);
-      setQuotaBannerDismissed(false);
-    };
-    window.addEventListener('gmp-quota-exceeded', handleQuota);
-    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
-  }, []);
 
   const needsGoogleAuth = !store.user || !hasGoogleToken;
 
@@ -355,10 +319,6 @@ function AppWorkspace({
     setMapModalState((prev) => ({ ...prev, isOpen: false }));
   }, []);
 
-  const handleRefreshNameSync = useCallback(() => {
-    void store.refreshCurrentLocation(false);
-  }, [store.refreshCurrentLocation]);
-
   useBackButtonHandler(sheetsModalOpen, handleCloseSheetsModal);
   useBackButtonHandler(mapModalState.isOpen, handleCloseMapModal);
 
@@ -456,47 +416,6 @@ function AppWorkspace({
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col md:flex-row">
-      {GOOGLE_MAPS_API_KEY && (
-        <MapsGeocodingSync
-          status={store.liveLocation.status}
-          hasCoords={
-            typeof store.liveLocation.latitude === 'number' &&
-            typeof store.liveLocation.longitude === 'number'
-          }
-          hasName={Boolean(store.liveLocation.locationName)}
-          onSyncName={handleRefreshNameSync}
-        />
-      )}
-
-      {gmpQuotaExceeded && !quotaBannerDismissed && (
-        <div
-          role="alert"
-          className="fixed top-0 inset-x-0 z-50 bg-amber-50 dark:bg-amber-950 border-b border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-100 flex items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <p className="truncate">
-              Google Maps Platform free demo quota limit reached — GPS coordinates continue saving locally.{' '}
-              <a
-                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold underline"
-              >
-                Learn how to resolve quota errors
-              </a>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setQuotaBannerDismissed(true)}
-            aria-label="Dismiss Google Maps quota notice"
-            className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-amber-200/50 dark:hover:bg-amber-900 shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
 
       {!isScanOnlyMode && (
         <OfflineIndicator
@@ -913,7 +832,7 @@ function AppWorkspace({
         subheading={mapModalState.subheading}
         primaryPoint={mapModalState.primaryPoint}
         extraPoints={mapModalState.extraPoints}
-        hasMapsApiKey={Boolean(GOOGLE_MAPS_API_KEY)}
+        mapsApiKey={GOOGLE_MAPS_API_KEY}
         onClose={handleCloseMapModal}
       />
 
@@ -985,18 +904,5 @@ export default function App() {
     return <StartupPermissionsScreen onContinue={handleCompletePermissions} />;
   }
 
-  if (!GOOGLE_MAPS_API_KEY) {
-    return (
-      <AppWorkspace onOpenPermissionsSetup={handleOpenPermissionsSetup} />
-    );
-  }
-
-  return (
-    <APIProvider
-      apiKey={GOOGLE_MAPS_API_KEY}
-      libraries={['marker', 'geocoding']}
-    >
-      <AppWorkspace onOpenPermissionsSetup={handleOpenPermissionsSetup} />
-    </APIProvider>
-  );
+  return <AppWorkspace onOpenPermissionsSetup={handleOpenPermissionsSetup} />;
 }
